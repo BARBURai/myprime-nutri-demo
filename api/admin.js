@@ -141,7 +141,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "8.84";
+const ADMIN_VERSION = "8.85";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -727,8 +727,20 @@ async function sendTracks(res, RU, RT, only360) {
   } catch (e) { return res.status(502).json({ ok: false, error: "read_failed" }); }
 }
 
+export function keyOf(req) {
+  const q = String((req.query && req.query.key) || "");
+  if (q) return q;
+  const h = (req.headers || {});
+  const x = String(h["x-admin-key"] || "").trim();
+  if (x) return x;
+  const m = String(h.authorization || "").match(/^Bearer\s+(\S+)$/i);
+  return m ? m[1] : "";
+}
+
 export default async function handler(req, res) {
-  const key = String(req.query.key || "");
+  // **הקוד מהכתובת גובר, ובלעדיו הכותרת. v8.85.** צ'אט התמיכה שולח תשובות להערות עם קוד
+  // עובדת משלו, והכספת של הסביבה מזריקה מפתח רק בכותרת. המסך עצמו לא השתנה.
+  const key = keyOf(req);
   const RU = process.env.UPSTASH_REDIS_REST_URL;
   const RT = process.env.UPSTASH_REDIS_REST_TOKEN;
   // **עדכון ישיר ממניצ'ט. v7.65.** מניצ'ט אינו מחזיק מפתח של המשרד, ולכן הכתובת הזאת
