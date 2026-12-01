@@ -937,6 +937,35 @@ CHECKS.push({
     return { ok: before === 0 && miss.length === 0 && errors.length === 0, detail: `לפני ${before} · חסר ${JSON.stringify(miss)} · "${t.slice(0, 160)}"${errors.length ? " · " + errors[0] : ""}` };
   },
 }, {
+  // v8.82: "לכרטיס שלה" בתור ההערות. רון: "מעבר ישירות לכרטיס הלקוח". נפתח על "פרטים",
+  // והחזרה מחזירה לתור ולא לרשימה. שני הצדדים: כרטיס שנפתח מהרשימה חוזר לרשימה כמו קודם.
+  name: "תור המענה: לכרטיס שלה, וחזרה לתור",
+  async run(browser, device) {
+    const { ctx, page, errors } = await open(browser, device, (d) => {
+      d.__queue = { "ronit@test.com": { notes: [{ id: "n1", at: "2026-08-25T10:00:00Z", text: "שאלה לבדיקה" }], replies: [] } };
+      return d;
+    });
+    await page.locator('[data-v="notes"]').click();
+    await page.waitForTimeout(400);
+    const btn = await page.locator('[data-qcard="ronit@test.com"]').innerText();
+    await page.locator('[data-qcard="ronit@test.com"]').click();
+    await page.waitForTimeout(400);
+    const open1 = await page.locator(".card.open").count();
+    const tab = await page.locator('.card.open [data-tab="info"].on, .card.open [data-tab="info"][aria-selected="true"], .card.open .tabs .on').first().innerText().catch(() => "");
+    const back = await page.locator(".card.open [data-back]").innerText();
+    await page.locator(".card.open [data-back]").click();
+    await page.waitForTimeout(400);
+    const inQueue = await page.locator('[data-qcard="ronit@test.com"]').count();
+    await page.goto(BASE, { waitUntil: "domcontentloaded" });
+    await page.waitForTimeout(600);
+    await page.locator('[data-open="ronit@test.com"]').first().click();
+    await page.waitForTimeout(400);
+    const back2 = await page.locator(".card.open [data-back]").innerText();
+    await ctx.close();
+    const ok = btn === "לכרטיס שלה" && open1 === 1 && tab.trim() === "פרטים" && back.includes("חזרה להערות") && inQueue === 1 && back2.includes("חזרה לרשימה") && errors.length === 0;
+    return { ok, detail: `כפתור "${btn}" · כרטיס ${open1} · לשונית "${tab.trim()}" · "${back}" · בתור ${inQueue} · מהרשימה "${back2}"${errors.length ? " · " + errors[0] : ""}` };
+  },
+}, {
   // v8.44: מבצע בלאק נובמבר בכרטיס, ב"מה יש לה עכשיו" וביומן. שני הצדדים: מי שקנתה במבצע
   // רואה את השורה, ומי שלא, לא.
   name: "מבצע בלאק נובמבר: שורה בכרטיס וביומן",

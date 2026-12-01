@@ -208,6 +208,7 @@
   }
   .dupbox b{display:block}
   .btn.back{display:none;margin-bottom:11px}
+  .btn.back.q{display:inline-flex} /* v8.82: מתור ההערות, גם במחשב */
   /* טלפון: פחות ריווח, ובלי הכרטיס הריק שתופס חצי מסך כשלא נבחרה אף אחת. */
   @media (max-width:640px){
     .wrap{padding:10px}
@@ -1128,6 +1129,8 @@ var MENU = false, MCSHOW = false, WORKOPEN = false;
 // אילו מהחלקים במסך "בעיות בגיליון" מציגים גם את המוסתרות. לסשן הזה בלבד.
 var IGNOPEN = { mail: false, dup: false };
 var NAMING = "";   // הכרטיס שבו שדה השם פתוח לעריכה
+// v8.82: מאיפה נפתח הכרטיס. "notes" כשנפתח מתור ההערות, וכפתור החזרה מחזיר לשם.
+var FROMQ = false;
 var SEL = "";   // המשתתפת שהכרטיס שלה פתוח. במחשב הוא יושב בצד, בטלפון הוא תופס את המסך
 var TAB = "info";   // הלשונית הפתוחה בכרטיס
 // ההערות של אישה אחת, נקראות בפתיחת הלשונית שלה בלבד. הרשימה הראשית מקבלת מספר
@@ -2479,6 +2482,8 @@ function render(){
               progPill(w)+
               groupPill(w)+
               '<button class="btn sm" data-qinfo="'+esc(em)+'">'+(QINFO[em]?"סגירת הפרטים":"פרטים")+'</button>'+
+              // v8.82: רון, "אני רוצה שיהיה לי גם מעבר ישירות לכרטיס הלקוח". נפתח על "פרטים".
+              (byMail[em] ? '<button class="btn sm" data-qcard="'+esc(em)+'">לכרטיס שלה</button>' : '')+
               (w.phone?mcBtn(w.phone):'')+
             '</div>'+
             (QINFO[em] ? '<div class="qinfo">'+
@@ -2574,7 +2579,7 @@ function render(){
              : TAB==="log"    ? logLines(w)
              : tabInfo(w);
     return '<div class="card open">'+
-      '<button class="btn back" data-back="1">→ חזרה לרשימה</button>'+
+      '<button class="btn back'+(FROMQ?' q':'')+'" data-back="1">'+(FROMQ?"→ חזרה להערות":"→ חזרה לרשימה")+'</button>'+
       '<div class="dhead">'+
         '<div class="row1"><span class="nm">'+esc(nm)+'</span>'+
         groupPill(w,true)+
@@ -2710,7 +2715,7 @@ function render(){
   app.querySelectorAll("[data-payyear]").forEach(function(el){ el.onclick=function(){ payYear(el.getAttribute("data-payyear")); }; });
   app.querySelectorAll("[data-c]").forEach(function(el){ el.onclick=function(){ SHOWCANCELLED=!SHOWCANCELLED; render(); }; });
   app.querySelectorAll("[data-v]").forEach(function(el){ el.onclick=function(){
-    var v=el.getAttribute("data-v"); VIEW = (VIEW===v ? "" : v); MISSING=false; SEL=""; EDITING="";
+    var v=el.getAttribute("data-v"); VIEW = (VIEW===v ? "" : v); MISSING=false; SEL=""; EDITING=""; FROMQ=false;
     if(v==="nodate"||v==="backsoon") WORKOPEN = true;
     render(); }; });
   app.querySelectorAll("[data-frzhelp]").forEach(function(el){ el.onclick=function(e){ if(el.classList.contains("frzpop") && e.target!==el) return; var em=el.getAttribute("data-frzhelp"); FRZHELP = (em && FRZHELP!==em) ? em : ""; render(); }; });
@@ -2884,6 +2889,7 @@ function render(){
   // not on every redraw, so pressing a tag button does not fire a second one.
   app.querySelectorAll("[data-open]").forEach(function(el){ el.onclick=function(){
     var em = el.getAttribute("data-open");
+    FROMQ = false;
     if(SEL === em){ SEL = ""; } else {
       SEL = em; EDITING = ""; STATS = ""; FREEZING = "";
       // מתוך התור: פתיחת אישה חייבת לצאת מהתור, אחרת render מצייר את התור מחדש
@@ -2902,7 +2908,17 @@ function render(){
     if(SEL && innerWidth < 1000) window.scrollTo(0, 0);
   }; });
   app.querySelectorAll("[data-back]").forEach(function(el){ el.onclick=function(){
-    SEL = ""; EDITING = ""; STATS = ""; FREEZING = ""; render();
+    SEL = ""; EDITING = ""; STATS = ""; FREEZING = "";
+    if(FROMQ){ FROMQ = false; VIEW = "notes"; }
+    render();
+  }; });
+  // v8.82: מתור ההערות ישר לכרטיס, על לשונית "פרטים", וכפתור החזרה מחזיר לתור.
+  app.querySelectorAll("[data-qcard]").forEach(function(el){ el.onclick=function(){
+    var em = el.getAttribute("data-qcard");
+    SEL = em; EDITING = ""; STATS = ""; FREEZING = ""; VIEW = ""; TAB = "info"; FROMQ = true;
+    if(!MC[em]) mcLoad(em);
+    render();
+    window.scrollTo(0, 0);
   }; });
   app.querySelectorAll("[data-tab]").forEach(function(el){ el.onclick=function(){
     TAB = el.getAttribute("data-tab");
