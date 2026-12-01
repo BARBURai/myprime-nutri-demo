@@ -15,7 +15,7 @@
 //   mc:shadow:<תאריך>  same · diff · onlySheet · onlyMc
 //   mc:diffs     200 הפערים האחרונים, לבדיקה
 
-import { findCol, parseDateToSunday, ymd, slimCells, SHEET_COLS } from "./_sheet.js";
+import { findCol, parseDateToSunday, ymd, slimCells, SHEET_COLS, canonStart } from "./_sheet.js";
 
 export const MC_ROWS = "mc:rows";
 export const MC_BYEMAIL = "mc:byemail";
@@ -157,6 +157,8 @@ const MC_ALIASES = {
   "GLOW- DEMO 💄": "בונוס איפור",
   // **ומה שהתגיות האמיתיות הראו, 30.09.2026:** "אפליקציה" ולא "אפליקציית".
   "אפליקציה תזונה": "אפליקציית תזונה",
+  // v8.80: השם החדש של שדה תאריך ההתחלה במניצ'ט, מ-30.11.2026. ראה canonStart ב-_sheet.js.
+  "FINAL  PERSONAL START (SMART/360)": "360 - FINAL  PERSONAL START",
 };
 export const aliasKey = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(/\s+/).filter(Boolean).sort().join(" ");
 const ALIAS = Object.fromEntries(Object.entries(MC_ALIASES).map(([k, v]) => [aliasKey(k), v]));
@@ -173,7 +175,10 @@ const tagCol = (name) => ALIAS[aliasKey(name)] || FLAG_ALIAS[aliasKey(name)] || 
 // תגית שנשמרה בשם של עמודת כן או לא עם קישוט עוברת לעמודה עצמה. TRUE גובר, ושום עמודה אחרת
 // אינה נוגעת. מחזיר null כשאין מה לסדר, כדי שהייבוא לא יכתוב שורה שלא השתנתה. v7.84.
 export function normalizeFlagKeys(cells) {
-  let out = null;
+  // v8.80: הייבוא מסדר גם שורות ששמורות עם השם החדש של שדה תאריך ההתחלה.
+  const cs = canonStart(cells);
+  let out = cs === cells ? null : cs;
+  cells = cs;
   for (const k of Object.keys(cells)) {
     const col = FLAG_ALIAS[aliasKey(k)];
     if (!col || col === k) continue;
@@ -255,6 +260,7 @@ const START_KEY = "360 - final personal start";
 const PRODUCT_COLS = ["GLOW-FULL", "GLOW-SOLO", "GLOW-PAID", "SMART", "SOLO10WEEK", "SOLO6", "SOLO12"];
 export function isMember(cells) {
   if (!cells) return false;
+  cells = canonStart(cells);
   const sk = Object.keys(cells).find((k) => norm(k) === START_KEY);
   if (sk && DATE_IN.test(String(cells[sk] || ""))) return true;
   return PRODUCT_COLS.some((c) => isTrueCell(cells[c]));
@@ -272,6 +278,7 @@ export const MC_PRUNED = "mc:pruned";
 const TRACK_ORDER = [["SOLO12", ["solo12"]], ["SOLO6", ["solo6"]], ["SMART", ["smart", "solo10week"]]];
 export function trackOf(cells) {
   if (!cells) return null;
+  cells = canonStart(cells);
   const on = new Set(Object.keys(cells).filter((k) => isTrueCell(cells[k])).map(norm));
   const hit = TRACK_ORDER.find(([, cols]) => cols.some((c) => on.has(c)));
   const sk = Object.keys(cells).find((k) => norm(k) === START_KEY);
@@ -322,7 +329,7 @@ const colVal = (cells, name) => {
   return k ? String(cells[k] == null ? "" : cells[k]).trim() : "";
 };
 const startOf = (cells) => {
-  const m = colVal(cells, START_KEY).match(DATE_IN);
+  const m = colVal(canonStart(cells), START_KEY).match(DATE_IN);
   const sun = m ? parseDateToSunday(m[0]) : null;
   return sun ? ymd(sun) : "";
 };
@@ -371,15 +378,18 @@ export async function histAdd(rpost, email, entries, now = Date.now()) {
   return fresh.length;
 }
 
-export async function ingest(body, RU, RT, now = Date.now()) {
+export async function ingest(body, RU, RT, now = Date.now(), opts = {}) {
   let raw = body;
   if (typeof raw === "string") { try { raw = JSON.parse(raw); } catch (e) { return { status: 400, json: { ok: false, error: "bad_body" } }; } }
   raw = unwrap(raw);
   const full = isFullContact(raw);
-  try {
-    await rpost(RU, RT, ["LPUSH", MC_SAMPLES, JSON.stringify({ t: now, full, body: raw }).slice(0, 20000)]);
-    await rpost(RU, RT, ["LTRIM", MC_SAMPLES, "0", "4"]);
-  } catch (e) { /* הדוגמאות הן ללמידה בלבד */ }
+  // הדוגמאות הן הבקשות האמיתיות של מניצ'ט. שורה שהשער שלף בעצמו (v8.79) אינה בקשה כזאת.
+  if (!opts.live) {
+    try {
+      await rpost(RU, RT, ["LPUSH", MC_SAMPLES, JSON.stringify({ t: now, full, body: raw }).slice(0, 20000)]);
+      await rpost(RU, RT, ["LTRIM", MC_SAMPLES, "0", "4"]);
+    } catch (e) { /* הדוגמאות הן ללמידה בלבד */ }
+  }
   let inc, tags = null;
   if (full && !Array.isArray(raw.tags) && raw.id) {
     const got = await fetchTags(raw.id);
@@ -391,7 +401,8 @@ export async function ingest(body, RU, RT, now = Date.now()) {
   const phone = phoneOf(inc);
   if (!phone) return { status: 400, json: { ok: false, error: "no_phone" } };
   const prev = parseJson(await rpost(RU, RT, ["HGET", MC_ROWS, phone]), null);
-  const cells = Object.assign({}, prev && prev.cells, inc);
+  // v8.80: השורה הקודמת מסודרת לפני המיזוג, כדי ששם חדש ישן שבה לא יגבר על מה שהגיע עכשיו.
+  const cells = canonStart(Object.assign({}, prev && canonStart(prev.cells), canonStart(inc)));
   // בנתונים המלאים כל התגיות מגיעות, ולכן תגית שהייתה ואינה עכשיו הוסרה במניצ'ט.
   // **לפני בדיקת החברות, v8.38**, אחרת תגית קנייה שהוסרה הייתה ממשיכה להחשיב אותה חברה.
   if (tags && prev && Array.isArray(prev.tags)) for (const t of prev.tags) if (!tags.includes(t)) cells[t] = "";
@@ -467,6 +478,58 @@ export async function ingest(body, RU, RT, now = Date.now()) {
   } catch (e) { /* הספירה היא תצוגה בלבד */ }
   await bumpRev(RU, RT);
   return { status: 200, json: { ok: true, phone, email } };
+}
+
+// ===== שאלה חיה במניצ'ט לפני חסימה. v8.79 =====
+//
+// רון: "מאשר את שניהם, תבנה בדב". **מניצ'ט לא תמיד שולח לשרת כשמשהו משתנה:** שינוי ביד של
+// שדה התאריך (telmord, 27.11.2026), פעולה על כמה אנשי קשר יחד (v7.89), והסרת תגיות הביטול
+// (yifatperetz, 29.11.2026). אישה משלמת נחסמה עד שרון הריץ את הבקשה ביד.
+//
+// **כשהשער עומד לחסום אישה שיש לה שורה בשרת, הוא שולף אותה ממניצ'ט פעם אחת**, לפי הטלפון,
+// ומכניס אותה בדיוק כמו בקשה של מניצ'ט (`ingest`). ואז ההכרעה מחושבת מחדש באותם כללים.
+// **לכל היותר פעם ב-5 דקות לכל טלפון** (`mc:live:`), 4 שניות לכל היותר, ורק כשבדיוק אחד
+// במניצ'ט נושא את הטלפון. **כל תקלה מחזירה false**, וההחלטה נשארת כמו היום.
+export const MC_LIVE_KEY = (p) => "mc:live:" + p;
+export const MC_LIVE_TTL = 300;
+const MC_WA_PHONE_FIELD = 11510562;
+export async function findContact(phone) {
+  const token = process.env.MANYCHAT_TOKEN;
+  const p = String(phone || "").replace(/[^\d]/g, "");
+  if (!token || !p) return null;
+  const ms = Number(process.env.MC_TAGS_TIMEOUT_MS) || 4000;
+  let timer;
+  try {
+    const call = fetch(`${MC_API}/fb/subscriber/findByCustomField?field_id=${MC_WA_PHONE_FIELD}&field_value=${encodeURIComponent(p)}`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+    }).then(async (r) => {
+      if (!r.ok) return null;
+      const j = await r.json();
+      if (!j || j.status !== "success") return null;
+      const d = Array.isArray(j.data) ? j.data : j.data ? [j.data] : [];
+      // שני אנשי קשר עם אותו טלפון: אין דרך לדעת מי היא, ולכן לא מנחשים.
+      if (d.length !== 1 || !d[0] || !Array.isArray(d[0].tags) || d[0].custom_fields === undefined) return null;
+      return d[0];
+    });
+    const stop = new Promise((res) => { timer = setTimeout(() => res(null), ms); });
+    return await Promise.race([call, stop]);
+  } catch (e) { return null; }
+  finally { clearTimeout(timer); }
+}
+export async function liveRefresh(phone, RU, RT, now = Date.now()) {
+  const p = String(phone || "").replace(/[^\d]/g, "");
+  if (!p || !RU || !RT || !process.env.MANYCHAT_TOKEN) return false;
+  try {
+    const got = await rpost(RU, RT, ["SET", MC_LIVE_KEY(p), "1", "NX", "EX", String(MC_LIVE_TTL)]);
+    if (got !== "OK") return false;
+    const sub = await findContact(p);
+    if (!sub) return false;
+    const r = await ingest(sub, RU, RT, now, { live: true });
+    if (!(r && r.status === 200 && r.json && r.json.ok)) return false;
+    try { await rpost(RU, RT, ["HINCRBY", MC_STATS, "live", 1]); } catch (e) {}
+    return true;
+  } catch (e) { return false; }
 }
 
 // **השם בעותק שבשרת, אחרי שנכתב במניצ'ט. v8.00.** שינוי של F_NAME ו-L_NAME אינו מפעיל

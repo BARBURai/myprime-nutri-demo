@@ -208,6 +208,7 @@
   }
   .dupbox b{display:block}
   .btn.back{display:none;margin-bottom:11px}
+  .btn.back.q{display:inline-flex} /* v8.82: מתור ההערות, גם במחשב */
   /* טלפון: פחות ריווח, ובלי הכרטיס הריק שתופס חצי מסך כשלא נבחרה אף אחת. */
   @media (max-width:640px){
     .wrap{padding:10px}
@@ -1128,6 +1129,8 @@ var MENU = false, MCSHOW = false, WORKOPEN = false;
 // אילו מהחלקים במסך "בעיות בגיליון" מציגים גם את המוסתרות. לסשן הזה בלבד.
 var IGNOPEN = { mail: false, dup: false };
 var NAMING = "";   // הכרטיס שבו שדה השם פתוח לעריכה
+// v8.82: מאיפה נפתח הכרטיס. "notes" כשנפתח מתור ההערות, וכפתור החזרה מחזיר לשם.
+var FROMQ = false;
 var SEL = "";   // המשתתפת שהכרטיס שלה פתוח. במחשב הוא יושב בצד, בטלפון הוא תופס את המסך
 var TAB = "info";   // הלשונית הפתוחה בכרטיס
 // ההערות של אישה אחת, נקראות בפתיחת הלשונית שלה בלבד. הרשימה הראשית מקבלת מספר
@@ -1359,6 +1362,38 @@ function tpMessage(d){
   if(d && d.error==="too_long") return "ההודעה ארוכה מדי ולא נשלחה. שירות ההתראות לא מקבל הודעה באורך הזה.";
   if(d && d.error==="bad_email") return "המייל לא תקין.";
   return "השליחה נכשלה. אפשר לנסות שוב בעוד רגע.";
+}
+
+// ===== הודעה לכל המשתתפות הפעילות, למנהל בלבד. v8.81 =====
+// רון, 01.12.2026: "רק מי שהתוכנית שלה עדיין פעילה שרשומה להתראות, הודעת מערכת בלי חתימה".
+// שני שלבים: קודם השרת סופר כמה יקבלו, ורק אחרי זה כפתור השליחה, עם המספר שעליו. השרת
+// מסרב לשלוח אם המספר השתנה בינתיים, ומסרב לשלוח את אותה הודעה פעמיים באותו יום.
+var AN = { open:false, title:"חדש באפליקציה: כתוביות לסרטונים 💜", text:"מקישים פעם אחת על הסרטון, ואז על כפתור ה-CC בפס התחתון.", busy:false, count:null, msg:"" };
+function anMessage(d){
+  if(d && d.ok && d.preview) return "";
+  if(d && d.ok) return "נשלחה ל-"+d.women+" משתתפות ("+d.sent+" מכשירים)."+(d.failed||d.gone?" לא הגיעה ל-"+(d.failed+d.gone)+" מכשירים.":"");
+  if(d && d.error==="quiet_day") return "בשבת ובחג לא שולחים התראות.";
+  if(d && d.error==="already") return "ההודעה הזאת כבר נשלחה היום.";
+  if(d && d.error==="changed") return "מספר המקבלות השתנה. בדקו שוב ושלחו.";
+  if(d && d.error==="empty") return "חסרה כותרת או גוף להודעה.";
+  return "השליחה נכשלה. אפשר לנסות שוב בעוד רגע.";
+}
+function announceBlock(){
+  if(!DATA.owner || !AN.open) return "";
+  var c = AN.count;
+  return '<div class="card">'+
+    '<div class="row1"><span class="nm">📣 הודעה לכל המשתתפות הפעילות</span>'+
+      '<button class="lnk" data-anopen="0">סגירה</button></div>'+
+    '<div class="note">נשלחת כהתראה למי שרשומה להתראות והתוכנית שלה פעילה (יום 1 עד 70, או מנוי חודשי פתוח). לא למי שבהקפאה. בלי חתימה.</div>'+
+    '<div class="edit" style="display:block"><div>כותרת:</div><input class="field" id="ant" value="'+esc(AN.title)+'"></div>'+
+    '<div class="edit" style="display:block"><div>גוף ההודעה:</div><textarea class="field" id="anb" rows="3">'+esc(AN.text)+'</textarea></div>'+
+    '<div class="edit" style="gap:6px;flex-wrap:wrap">'+
+      '<button class="btn" data-ancount="1"'+(AN.busy?" disabled":"")+'>כמה יקבלו?</button>'+
+      (c ? '<button class="btn p" data-ansend="1"'+(AN.busy?" disabled":"")+'>'+(AN.busy?"שולחת...":"שליחה ל-"+c.women+" משתתפות")+'</button>' : '')+
+    '</div>'+
+    (c ? '<div class="note" data-ancnt="1">'+c.women+' משתתפות, '+c.devices+' מכשירים.</div>' : '')+
+    (AN.msg ? '<div class="note" data-anmsg="1"><b>'+esc(AN.msg)+'</b></div>' : '')+
+  '</div>';
 }
 
 // ===== תיקון שמות מהאקסל, למנהל בלבד. v8.02 =====
@@ -1723,6 +1758,7 @@ function render(){
       '<button class="mi" data-mcshow="1">עדכון ממניצ\'ט וייבוא</button>'+
       (DATA.owner ? '<button class="mi" data-team="1">צוות המשרד</button>' : '')+
       (DATA.owner ? '<button class="mi" data-tpopen="1">התראת ניסיון</button>' : '')+
+      (DATA.owner ? '<button class="mi" data-anopen="1">הודעה לכל המשתתפות</button>' : '')+
       '<button class="mi" data-nfopen="1">תיקון שמות מהאקסל</button>'+
       '<button class="mi'+(VIEW==="probs"?" on":"")+'" data-v="probs">בעיות בגיליון'+(probsN?'<span class="mb">'+probsN+'</span>':'')+'</button>'+
       '<button class="mi'+(VIEW==="add"?" on":"")+'" data-v="add">הוספת משתתפת</button>'+
@@ -1730,6 +1766,7 @@ function render(){
     mcSyncBlock()+
     teamBlock()+
     testPushBlock()+
+    announceBlock()+
     nameFixBlock()+
     '<div class="toolbar'+(SEL?" picked":"")+'">'+
     '<input class="field" id="q" dir="auto" placeholder="🔍 חיפוש לפי שם, טלפון או מייל" value="'+esc(qRaw)+'">'+
@@ -2410,6 +2447,8 @@ function render(){
               progPill(w)+
               groupPill(w)+
               '<button class="btn sm" data-qinfo="'+esc(em)+'">'+(QINFO[em]?"סגירת הפרטים":"פרטים")+'</button>'+
+              // v8.82: רון, "אני רוצה שיהיה לי גם מעבר ישירות לכרטיס הלקוח". נפתח על "פרטים".
+              (byMail[em] ? '<button class="btn sm" data-qcard="'+esc(em)+'">לכרטיס שלה</button>' : '')+
               (w.phone?mcBtn(w.phone):'')+
             '</div>'+
             (QINFO[em] ? '<div class="qinfo">'+
@@ -2505,7 +2544,7 @@ function render(){
              : TAB==="log"    ? logLines(w)
              : tabInfo(w);
     return '<div class="card open">'+
-      '<button class="btn back" data-back="1">→ חזרה לרשימה</button>'+
+      '<button class="btn back'+(FROMQ?' q':'')+'" data-back="1">'+(FROMQ?"→ חזרה להערות":"→ חזרה לרשימה")+'</button>'+
       '<div class="dhead">'+
         '<div class="row1"><span class="nm">'+esc(nm)+'</span>'+
         groupPill(w,true)+
@@ -2640,7 +2679,7 @@ function render(){
   app.querySelectorAll("[data-payyear]").forEach(function(el){ el.onclick=function(){ payYear(el.getAttribute("data-payyear")); }; });
   app.querySelectorAll("[data-c]").forEach(function(el){ el.onclick=function(){ SHOWCANCELLED=!SHOWCANCELLED; render(); }; });
   app.querySelectorAll("[data-v]").forEach(function(el){ el.onclick=function(){
-    var v=el.getAttribute("data-v"); VIEW = (VIEW===v ? "" : v); MISSING=false; SEL=""; EDITING="";
+    var v=el.getAttribute("data-v"); VIEW = (VIEW===v ? "" : v); MISSING=false; SEL=""; EDITING=""; FROMQ=false;
     if(v==="nodate"||v==="backsoon") WORKOPEN = true;
     render(); }; });
   app.querySelectorAll("[data-frzhelp]").forEach(function(el){ el.onclick=function(e){ if(el.classList.contains("frzpop") && e.target!==el) return; var em=el.getAttribute("data-frzhelp"); FRZHELP = (em && FRZHELP!==em) ? em : ""; render(); }; });
@@ -2814,6 +2853,7 @@ function render(){
   // not on every redraw, so pressing a tag button does not fire a second one.
   app.querySelectorAll("[data-open]").forEach(function(el){ el.onclick=function(){
     var em = el.getAttribute("data-open");
+    FROMQ = false;
     if(SEL === em){ SEL = ""; } else {
       SEL = em; EDITING = ""; STATS = ""; FREEZING = "";
       // מתוך התור: פתיחת אישה חייבת לצאת מהתור, אחרת render מצייר את התור מחדש
@@ -2832,7 +2872,17 @@ function render(){
     if(SEL && innerWidth < 1000) window.scrollTo(0, 0);
   }; });
   app.querySelectorAll("[data-back]").forEach(function(el){ el.onclick=function(){
-    SEL = ""; EDITING = ""; STATS = ""; FREEZING = ""; render();
+    SEL = ""; EDITING = ""; STATS = ""; FREEZING = "";
+    if(FROMQ){ FROMQ = false; VIEW = "notes"; }
+    render();
+  }; });
+  // v8.82: מתור ההערות ישר לכרטיס, על לשונית "פרטים", וכפתור החזרה מחזיר לתור.
+  app.querySelectorAll("[data-qcard]").forEach(function(el){ el.onclick=function(){
+    var em = el.getAttribute("data-qcard");
+    SEL = em; EDITING = ""; STATS = ""; FREEZING = ""; VIEW = ""; TAB = "info"; FROMQ = true;
+    if(!MC[em]) mcLoad(em);
+    render();
+    window.scrollTo(0, 0);
   }; });
   app.querySelectorAll("[data-tab]").forEach(function(el){ el.onclick=function(){
     TAB = el.getAttribute("data-tab");
@@ -3009,6 +3059,33 @@ function render(){
       .then(function(d){ TP.msg = tpMessage(d); })
       .catch(function(){ TP.msg = tpMessage(null); })
       .then(function(){ TP.busy = false; render(); });
+  }; });
+  // הודעה לכל המשתתפות. v8.81.
+  app.querySelectorAll("[data-anopen]").forEach(function(el){ el.onclick=function(){ AN.open = el.getAttribute("data-anopen")==="1"; AN.msg=""; AN.count=null; render(); }; });
+  [["ant","title"],["anb","text"]].forEach(function(x){
+    var el = document.getElementById(x[0]); if(!el) return;
+    el.oninput = function(){ AN[x[1]] = el.value; };
+  });
+  function anPost(extra){
+    return fetch("/api/admin?key="+encodeURIComponent(KEY),{method:"POST",headers:{"content-type":"application/json"},
+      body:JSON.stringify(Object.assign({announce:true, title:AN.title, text:AN.text}, extra))})
+      .then(function(r){ return r.json(); });
+  }
+  app.querySelectorAll("[data-ancount]").forEach(function(el){ el.onclick=function(){
+    if(AN.busy) return;
+    AN.busy = true; AN.msg = ""; AN.count = null; render();
+    anPost({}).then(function(d){
+      if(d && d.ok && d.preview) AN.count = { women:d.women, devices:d.devices };
+      else AN.msg = anMessage(d);
+    }).catch(function(){ AN.msg = anMessage(null); }).then(function(){ AN.busy = false; render(); });
+  }; });
+  app.querySelectorAll("[data-ansend]").forEach(function(el){ el.onclick=function(){
+    if(AN.busy || !AN.count) return;
+    if(!confirm("לשלוח את ההודעה ל-"+AN.count.women+" משתתפות? אי אפשר לבטל אחרי השליחה.")) return;
+    var exp = AN.count.devices;
+    AN.busy = true; AN.msg = ""; render();
+    anPost({send:true, expect:exp}).then(function(d){ AN.msg = anMessage(d); if(d && d.ok) AN.count = null; })
+      .catch(function(){ AN.msg = anMessage(null); }).then(function(){ AN.busy = false; render(); });
   }; });
   // תיקון שמות מהאקסל. v8.02.
   app.querySelectorAll("[data-nfopen]").forEach(function(el){ el.onclick=function(){

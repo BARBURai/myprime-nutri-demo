@@ -18,8 +18,8 @@
 import { decideAccess, SOLO_10_WEEKS, end360 } from "./_product.js";
 import { cleanEmail } from "./_email.js";
 import { readBonus, ensureCode, PROMO360_START, PROMO360_MONTHS } from "./_ref.js";
-import { fetchSheetText, findCols, SMART_COLS, accessEnd } from "./_sheet.js";
-import { MC_BYEMAIL, MC_DIFFS, mcShadowKey, diffFields } from "./_mcsync.js";
+import { fetchSheetText, findCols, SMART_COLS, accessEnd, canonStart } from "./_sheet.js";
+import { MC_BYEMAIL, MC_DIFFS, mcShadowKey, diffFields, liveRefresh } from "./_mcsync.js";
 // ===== תקרת המתנה ל-Upstash, 3 שניות לפנייה. v7.45 =====
 //
 // **כל פנייה כאן כבר עטופה ב-try/catch שנכשל לצד הפתוח**, ולכן תקלה אינה נועלת אישה.
@@ -167,7 +167,8 @@ async function mcShadow(redis, RU, RT, email, header, sheetHits, hitFromCells, r
   const hn = header.map((h) => normHeader(h));
   const mcHits = Object.values(map).map((row) => {
     const byNorm = {};
-    for (const [k, v] of Object.entries(row || {})) byNorm[normHeader(k)] = v;
+    // v8.80: שם חדש של שדה תאריך ההתחלה נקרא כמו הישן.
+    for (const [k, v] of Object.entries(canonStart(row) || {})) byNorm[normHeader(k)] = v;
     // **SMART ו-SOLO10WEEK הם אותה עמודה בזמן המעבר. v7.82.** תגית ששמה SMART חייבת להיספר
     // גם כשכותרת הגיליון עדיין SOLO10WEEK, ולהפך, אחרת כל אחת מהן תירשם כפער.
     const smart = SMART_COLS.map(normHeader).find((h) => /^\s*true\s*$/i.test(String(byNorm[h] || "")));
@@ -258,6 +259,15 @@ export function mergeServer(sheet, server, endOf, now) {
 // The cap EVICTS rather than blocks - see the device section below for why.
 const MAX_DEVICES = 2;
 
+// פעם אחת לכל כניסה (`req.__mcLive`), רק כשהעדכון הישיר מוגדר ו-Upstash עונה, ורק לשורה
+// אחת בשרת. **תקלה מחזירה false**, וההחלטה נשארת כמו שהייתה. v8.79.
+async function liveRetry(req, redis, RU, RT, phones) {
+  if (req.__mcLive || !process.env.MC_SYNC_SECRET || !RU || !RT || redis.stalled()) return false;
+  if (!phones || phones.length !== 1) return false;
+  req.__mcLive = true;
+  try { return await liveRefresh(phones[0], RU, RT); } catch (e) { return false; }
+}
+
 export default async function handler(req, res) {
   const redis = redisForLogin();
   const email = cleanEmail(req.query && req.query.email);
@@ -306,6 +316,7 @@ export default async function handler(req, res) {
   let solo = 0, glowMonths = null, glowPaid = false, glowSolo = false;
   let serverOnly = null; // מה שהשרת יודע עליה כשהגיליון אינו מחזיק אותה. v7.88.
   let ovrFrom = ""; // הכתובת שבגיליון, כשהשורה נמצאה לפי הטלפון. v8.03.
+  let serverPhones = []; // הטלפונים של השורות שלה בשרת, לשאלה החיה במניצ'ט. v8.79.
   try {
     // המשיכה עצמה, וביטול המטמון שבתוכה, עברו ל-`_sheet.js` כדי שעותק אחד ישרת את כל
     // הנשים לדקה. **הקריאה נכשלת לצד הפתוח:** בלי Redis או בתקלה שלו היא מושכת מגוגל
@@ -442,6 +453,7 @@ export default async function handler(req, res) {
     if (mcOn && !redis.stalled() && lines.length) {
       try { serverHits = await mcShadow(redis, RU, RT, lookFor, parseCsvLine(lines[0]), hits, hitFromCells, mcRawP); } catch (e) { serverHits = null; }
     }
+    if (serverHits && serverHits.length) serverPhones = [...new Set(serverHits.map((h) => h.phone).filter(Boolean))];
 
     // **מייל שהשתנה במניצ'ט והגיליון עוד לא התעדכן. v8.03.** בשרת היא רשומה בכתובת שהקלידה,
     // ובגיליון הטלפון שלה יושב תחת הכתובת הישנה. נמצא ב-11.10.2026 על שלוש נשים פעילות
@@ -569,7 +581,11 @@ export default async function handler(req, res) {
       phone = w.phone || "";
     }
   }
-  if (!found) return res.status(200).json({ allowed: false, reason: "not_registered", configured: true });
+  if (!found) {
+    // שורה בשרת בלי תאריך התחלה: אולי מניצ'ט כבר קבע לה תאריך ולא שלח. v8.79.
+    if (await liveRetry(req, redis, RU, RT, serverPhones)) return handler(req, res);
+    return res.status(200).json({ allowed: false, reason: "not_registered", configured: true });
+  }
   // **הביטול, ההקפאה והחלון שנגמר אינם יוצאים מכאן יותר, והם עדיין חוסמים.**
   // כולם נאספים כעובדות ונאכפים יחד בבלוק ההכרעה שלמטה, כי מרגע שיש שני מוצרים
   // נפרדים אסור שסגירה של 360 תיקח ממנה קורס איפור ששילמה עליו בנפרד.
@@ -700,6 +716,10 @@ export default async function handler(req, res) {
   // לה חוץ ממנו: שלושת שיעורי המתנה אם סומנו לה, ואחרת שום דבר מגלו. זה נוסע
   // בשדה `glowFull` עצמו, ולכן המסכים באפליקציה נסגרים מאליהם בלי מסלול נוסף.
   const glowFullNow = decision.glowFullOpen;
+  // **שאלה חיה במניצ'ט לפני חסימה. v8.79.** ביטול או גישה שנגמרה אצל מי שיש לה שורה בשרת:
+  // אולי מניצ'ט כבר השתנה ולא שלח. השורה מתעדכנת, וההכרעה כולה מחושבת מחדש באותם כללים.
+  // **הקפאה אינה נשאלת**, כי היא של המשרד. ראה `liveRefresh` ב-`api/_mcsync.js`.
+  if (!decision.allowed && decision.reason !== "frozen" && await liveRetry(req, redis, RU, RT, serverPhones)) return handler(req, res);
   if (!decision.allowed) {
     // **היתר הצפייה בסרטונים נמחק ברגע שהיא נחסמת, ולא ממתין שיפוג.**
     // הסימונים האלה הם מה ש-`api/bunny-token.js` קורא כדי להחליט אם לחתום על

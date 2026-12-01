@@ -42,6 +42,29 @@ export function findCol(headerCells, names) {
 // אף אישה לא תקבל בטעות 70 יום ועוד 3 חודשים.** והשער והמסך קוראים את אותה רשימה.
 export const SMART_COLS = ["SMART", "SOLO10WEEK"];
 // כל העמודות שנושאות אחד מהשמות, ולא רק הראשונה. גיליון יכול להחזיק את שתיהן.
+// **שם שדה תאריך ההתחלה במניצ'ט השתנה. v8.80.** רון שינה אותו ב-30.11.2026 ל-
+// "FINAL  PERSONAL START (SMART/360)", והשרת חיפש רק את השם הישן, ולכן אצל נרשמות חדשות לא
+// ראה תאריך. רון: "ב, תבנה בדב". כאן שני השמות הופכים לאחד, השם הישן, כי הגיליון והקוד כולו
+// קוראים אותו. **החדש גובר כשיש בו ערך**, כי שורה ששמורה מלפני השינוי נושאת לפעמים את שניהם,
+// והישן שבה הוא מלפני. חדש ריק אינו מוחק תאריך קיים. מחזיר את אותו אובייקט כשאין מה לסדר.
+export const START_CANON = "360 - FINAL  PERSONAL START";
+export const START_NEW = "FINAL  PERSONAL START (SMART/360)";
+export function canonStart(cells) {
+  if (!cells || typeof cells !== "object") return cells;
+  const keys = Object.keys(cells);
+  const nk = keys.find((k) => normHeader(k) === normHeader(START_NEW));
+  if (!nk) return cells;
+  const out = { ...cells };
+  const v = String(out[nk] == null ? "" : out[nk]).trim();
+  delete out[nk];
+  const ok = keys.find((k) => normHeader(k) === normHeader(START_CANON));
+  if (v) {
+    if (ok && ok !== START_CANON) delete out[ok];
+    out[START_CANON] = v;
+  } else if (!ok) out[START_CANON] = "";
+  return out;
+}
+
 export function findCols(headerCells, names) {
   const want = names.map(normHeader);
   const out = [];
@@ -282,6 +305,7 @@ export function sheetFromServer(rows) {
 // הראשון ברשימה**, כדי שהעותק הרזה ייקרא באותה דרך גם כשבמניצ'ט השם קצת אחר.
 export function slimCells(cells) {
   if (!cells) return null;
+  cells = canonStart(cells);
   const keys = Object.keys(cells);
   const out = {};
   for (const names of Object.values(SHEET_COLS)) {

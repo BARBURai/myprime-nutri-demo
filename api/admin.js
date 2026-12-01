@@ -46,6 +46,7 @@ import { giftEvent, giftRetry, GIFT_TAG, GIFT_DATE_FIELD } from "./_gift.js";
 import { addDaysYmd } from "./_product.js";
 import { addMonthsYmd } from "./_product.js";
 import { fetchPayments } from "./_payments.js";
+import { loadTargets, summary as announceSummary, sendAll as announceSend, announceLock, ANNOUNCE_TAG, ANNOUNCE_LOG, isQuietDay as announceQuiet } from "./_announce.js";
 import { cleanEmail } from "./_email.js";
 
 async function redis(base, token, ...args) {
@@ -139,7 +140,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "8.77";
+const ADMIN_VERSION = "8.82";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -992,6 +993,41 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: sent > 0, sent, failed, tooLong, total: subs.length, bytes, max: TEST_PUSH_MAX, ...(sent ? {} : { error: "send_failed" }) });
   }
 
+  // **הודעה חד פעמית לכל המשתתפות הפעילות. v8.81. מנהל בלבד.** רון, על הכתוביות: "רק מי
+  // שהתוכנית שלה עדיין פעילה שרשומה להתראות, הודעת מערכת בלי חתימה". בלי `send` רק סופרים.
+  // **עם `send` חייבים לשלוח את המספר שהוצג**, כדי שלא תצא לרשימה שגדלה בלי שראה. מי מקבלת:
+  // `api/_announce.js`.
+  if (req.method === "POST" && req.body && req.body.announce) {
+    if (!me.owner) return res.status(403).json({ ok: false, error: "owner_only" });
+    if (!RU || !RT) return res.status(500).json({ ok: false, error: "no_store" });
+    const b = req.body;
+    const title = String(b.title || "").trim().slice(0, 200), text = String(b.text || "").trim().slice(0, 1000);
+    if (!title || !text) return res.status(400).json({ ok: false, error: "empty" });
+    const today = israelDay(0);
+    if (announceQuiet(today)) return res.status(200).json({ ok: false, error: "quiet_day" });
+    let targets;
+    try { targets = await loadTargets((cmd) => redisPost(RU, RT, cmd), today); }
+    catch (e) { return res.status(502).json({ ok: false, error: "store_failed" }); }
+    const sum = announceSummary(targets);
+    if (!b.send) return res.status(200).json({ ok: true, preview: true, ...sum });
+    if (Number(b.expect) !== sum.devices) return res.status(200).json({ ok: false, error: "changed", ...sum });
+    const PUB = process.env.VAPID_PUBLIC, PRIV = process.env.VAPID_PRIVATE;
+    if (!PUB || !PRIV) return res.status(500).json({ ok: false, error: "no_vapid" });
+    const lock = announceLock(today, title, text);
+    try {
+      const got = await redisPost(RU, RT, ["SET", lock, "1", "NX", "EX", "172800"]);
+      if (got !== "OK") return res.status(200).json({ ok: false, error: "already" });
+    } catch (e) { return res.status(502).json({ ok: false, error: "store_failed" }); }
+    webpush.setVapidDetails(process.env.VAPID_SUBJECT || "mailto:hello@myprime.co.il", PUB, PRIV);
+    const payload = JSON.stringify({ title, body: text, url: "/", tag: ANNOUNCE_TAG });
+    const out = await announceSend(targets, payload);
+    try {
+      await redisPost(RU, RT, ["LPUSH", ANNOUNCE_LOG, JSON.stringify({ at: new Date().toISOString(), by: me.name || "מנהל", title, text, ...out, devices: sum.devices })]);
+      await redisPost(RU, RT, ["LTRIM", ANNOUNCE_LOG, "0", "49"]);
+    } catch (e) { /* הרישום אינו מבטל את מה שכבר נשלח */ }
+    return res.status(200).json({ ok: true, ...out, devices: sum.devices });
+  }
+
   // The office codes. Only the owner key may see them or touch them, so a clerk cannot make
   // herself another code or take away someone else's.
   if (req.query.codes !== undefined || (req.method === "POST" && req.body && (req.body.newCode || req.body.dropCode))) {
@@ -1111,7 +1147,8 @@ export default async function handler(req, res) {
     if (!sub) return res.status(200).json({ ok: true, found: false });
     const names = (sub.tags || []).map((t) => t.name);
     const gf = (sub.custom_fields || []).find((f) => f.name === MC_GROUP_FIELD);
-    const sf = (sub.custom_fields || []).find((f) => f.name === MC_START_FIELD);
+    // v8.80: לפי המספר של השדה, כי השם שלו במניצ'ט השתנה ב-30.11.2026.
+    const sf = (sub.custom_fields || []).find((f) => f.id === MC_START_FIELD_ID || f.name === MC_START_FIELD);
     return res.status(200).json({
       ok: true,
       found: true,
