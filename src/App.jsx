@@ -2147,7 +2147,9 @@ function DayScreen({ date, setDate, today = TODAY, log, targets, dailyTarget, pr
               <div style={{ flexShrink: 0, width: 44, height: 44, borderRadius: 12, background: "rgba(255,255,255,0.22)", display: "flex", alignItems: "center", justifyContent: "center" }}><Sparkles size={22} color="#fff" /></div>
               <div style={{ flex: 1, minWidth: 0, textAlign: "right" }}>
                 <div style={{ fontSize: 20, fontWeight: 700, color: "#fff", lineHeight: 1.4 }}>התכנים שלך</div>
-                <div style={{ fontSize: 15, color: "rgba(255,255,255,0.92)", marginTop: 3 }}>אין תוכן חדש היום. כל התוכנית פתוחה לך 💜</div>
+                {/* v8.86: אחרי יום 70 אין יותר "תוכן חדש", ולכן השורה שולחת לספרייה. רון, 01.12.2026.
+                    בשבת בתוך 10 השבועות נשאר הנוסח הישן, כי שבוע אחר כך יש שוב תוכן. */}
+                <div style={{ fontSize: 15, color: "rgba(255,255,255,0.92)", marginTop: 3 }}>{progDay > 70 ? "לחצי לספריית התוכן שלך 💜" : "אין תוכן חדש היום. כל התוכנית פתוחה לך 💜"}</div>
               </div>
               <ChevronLeft size={20} color="#fff" style={{ flexShrink: 0 }} />
             </div>
