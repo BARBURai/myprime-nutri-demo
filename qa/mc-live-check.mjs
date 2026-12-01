@@ -224,5 +224,13 @@ ck("השם והטלפון שלה מהשורה בשרת", (list.find((w) => w.ema
 ck("מי שקיבלה תאריך חדש אינה ברשימה", !list.some((w) => w.email === "n@test.com"));
 ck("ונוקתה מהרשימה", !H["pay:recent"]["n@test.com"] && !!H["pay:recent"]["t@test.com"]);
 
+// v8.84: המייל אומר שהתאריך ישן, בנוסח שרון אישר.
+const tw = list.find((w) => w.email === "t@test.com") || {};
+ck("תאריך ההתחלה הישן עובר למייל", tw.oldStart === "2025-08-03", J(tw));
+const m1 = pay.alertMail(tw, "");
+ck("**המייל לקונה חוזרת: \"ותאריך ההתחלה שלה במניצ'ט ישן (03.08.2025)\"**", m1.text === "שילמה על SMART ב-27.11 בשעה 12:00, ותאריך ההתחלה שלה במניצ'ט ישן (03.08.2025), ולכן היא לא יכולה להיכנס לאפליקציה.", m1.text);
+const m2 = pay.alertMail({ email: "x@test.com", paidAt: new Date(PAID).toISOString(), product: "SMART" }, "");
+ck("בלי תאריך בכלל: הנוסח של היום", m2.text === "שילמה על SMART ב-27.11 בשעה 12:00, ועד עכשיו אין לה תאריך התחלה במניצ'ט, ולכן היא לא יכולה להיכנס לאפליקציה.", m2.text);
+
 console.log(`\n${pass} עברו, ${fail} נכשלו\n`);
 process.exit(fail ? 1 : 0);
