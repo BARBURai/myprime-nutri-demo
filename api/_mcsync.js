@@ -371,15 +371,18 @@ export async function histAdd(rpost, email, entries, now = Date.now()) {
   return fresh.length;
 }
 
-export async function ingest(body, RU, RT, now = Date.now()) {
+export async function ingest(body, RU, RT, now = Date.now(), opts = {}) {
   let raw = body;
   if (typeof raw === "string") { try { raw = JSON.parse(raw); } catch (e) { return { status: 400, json: { ok: false, error: "bad_body" } }; } }
   raw = unwrap(raw);
   const full = isFullContact(raw);
-  try {
-    await rpost(RU, RT, ["LPUSH", MC_SAMPLES, JSON.stringify({ t: now, full, body: raw }).slice(0, 20000)]);
-    await rpost(RU, RT, ["LTRIM", MC_SAMPLES, "0", "4"]);
-  } catch (e) { /* הדוגמאות הן ללמידה בלבד */ }
+  // הדוגמאות הן הבקשות האמיתיות של מניצ'ט. שורה שהשער שלף בעצמו (v8.79) אינה בקשה כזאת.
+  if (!opts.live) {
+    try {
+      await rpost(RU, RT, ["LPUSH", MC_SAMPLES, JSON.stringify({ t: now, full, body: raw }).slice(0, 20000)]);
+      await rpost(RU, RT, ["LTRIM", MC_SAMPLES, "0", "4"]);
+    } catch (e) { /* הדוגמאות הן ללמידה בלבד */ }
+  }
   let inc, tags = null;
   if (full && !Array.isArray(raw.tags) && raw.id) {
     const got = await fetchTags(raw.id);
@@ -467,6 +470,58 @@ export async function ingest(body, RU, RT, now = Date.now()) {
   } catch (e) { /* הספירה היא תצוגה בלבד */ }
   await bumpRev(RU, RT);
   return { status: 200, json: { ok: true, phone, email } };
+}
+
+// ===== שאלה חיה במניצ'ט לפני חסימה. v8.79 =====
+//
+// רון: "מאשר את שניהם, תבנה בדב". **מניצ'ט לא תמיד שולח לשרת כשמשהו משתנה:** שינוי ביד של
+// שדה התאריך (telmord, 27.11.2026), פעולה על כמה אנשי קשר יחד (v7.89), והסרת תגיות הביטול
+// (yifatperetz, 29.11.2026). אישה משלמת נחסמה עד שרון הריץ את הבקשה ביד.
+//
+// **כשהשער עומד לחסום אישה שיש לה שורה בשרת, הוא שולף אותה ממניצ'ט פעם אחת**, לפי הטלפון,
+// ומכניס אותה בדיוק כמו בקשה של מניצ'ט (`ingest`). ואז ההכרעה מחושבת מחדש באותם כללים.
+// **לכל היותר פעם ב-5 דקות לכל טלפון** (`mc:live:`), 4 שניות לכל היותר, ורק כשבדיוק אחד
+// במניצ'ט נושא את הטלפון. **כל תקלה מחזירה false**, וההחלטה נשארת כמו היום.
+export const MC_LIVE_KEY = (p) => "mc:live:" + p;
+export const MC_LIVE_TTL = 300;
+const MC_WA_PHONE_FIELD = 11510562;
+export async function findContact(phone) {
+  const token = process.env.MANYCHAT_TOKEN;
+  const p = String(phone || "").replace(/[^\d]/g, "");
+  if (!token || !p) return null;
+  const ms = Number(process.env.MC_TAGS_TIMEOUT_MS) || 4000;
+  let timer;
+  try {
+    const call = fetch(`${MC_API}/fb/subscriber/findByCustomField?field_id=${MC_WA_PHONE_FIELD}&field_value=${encodeURIComponent(p)}`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+    }).then(async (r) => {
+      if (!r.ok) return null;
+      const j = await r.json();
+      if (!j || j.status !== "success") return null;
+      const d = Array.isArray(j.data) ? j.data : j.data ? [j.data] : [];
+      // שני אנשי קשר עם אותו טלפון: אין דרך לדעת מי היא, ולכן לא מנחשים.
+      if (d.length !== 1 || !d[0] || !Array.isArray(d[0].tags) || d[0].custom_fields === undefined) return null;
+      return d[0];
+    });
+    const stop = new Promise((res) => { timer = setTimeout(() => res(null), ms); });
+    return await Promise.race([call, stop]);
+  } catch (e) { return null; }
+  finally { clearTimeout(timer); }
+}
+export async function liveRefresh(phone, RU, RT, now = Date.now()) {
+  const p = String(phone || "").replace(/[^\d]/g, "");
+  if (!p || !RU || !RT || !process.env.MANYCHAT_TOKEN) return false;
+  try {
+    const got = await rpost(RU, RT, ["SET", MC_LIVE_KEY(p), "1", "NX", "EX", String(MC_LIVE_TTL)]);
+    if (got !== "OK") return false;
+    const sub = await findContact(p);
+    if (!sub) return false;
+    const r = await ingest(sub, RU, RT, now, { live: true });
+    if (!(r && r.status === 200 && r.json && r.json.ok)) return false;
+    try { await rpost(RU, RT, ["HINCRBY", MC_STATS, "live", 1]); } catch (e) {}
+    return true;
+  } catch (e) { return false; }
 }
 
 // **השם בעותק שבשרת, אחרי שנכתב במניצ'ט. v8.00.** שינוי של F_NAME ו-L_NAME אינו מפעיל

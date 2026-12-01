@@ -10,7 +10,8 @@
 // **"נרשמה" פירושו שיש לה שורה בשרת שהיא חברה** (`isMember`, תאריך התחלה או תג קנייה), או
 // שהמשרד הוסיף אותה ביד. זה מה שהיה חסר אצל מורן. אחרי 20 דקות בלי זה היא ברשימה, ומייל
 // אחד יוצא לרון. **ברגע שהיא נרשמת היא יוצאת מהרשימה לבד.**
-import { isMember } from "./_mcsync.js";
+import { isMember, trackOf } from "./_mcsync.js";
+import { end360 } from "./_product.js";
 
 export const PAY_LOG = "pay:recent";
 export const PAY_WAIT_MIN = 20;
@@ -36,6 +37,22 @@ export async function recordPurchase(body, product, rpost) {
     await rpost(["HSETNX", PAY_LOG, email, JSON.stringify(rec)]);
     return true;
   } catch (e) { return false; }
+}
+
+// **קונה חוזרת. v8.79.** רון: "מאשר את שניהם, תבנה בדב". telmord, 27.11.2026: קנתה סמארט,
+// ותאריך ההתחלה שלה נשאר 03.08.2025 מה-360 הקודם. "נרשמה" עד כאן היה "יש לה תאריך", ולכן
+// היא לא נכנסה לרשימה, והשער ענה לה שהגישה הסתיימה. **עכשיו השורה נחשבת רק כשהגישה לפיה
+// לא נגמרה לפני הקנייה.** שורה בלי תאריך ועם תג קנייה (קונת Glow) נחשבת כמו קודם. החלון הוא
+// החישוב של השער (`end360`), בלי הארכות המשרד וההטבות, ולכן הטעות האפשרית היא מייל מיותר.
+const SOLO_OF = { SOLO12: 12, SOLO6: 6, SMART: 10 };
+export function coversPurchase(cells, paidMs) {
+  if (!isMember(cells)) return false;
+  const t = trackOf(cells);
+  if (!t || !t.start) return true;
+  const mk = Object.keys(cells).find((k) => k.replace(/\s+/g, " ").trim() === "חודשי גישה נוספים");
+  const mo = mk ? parseInt(String(cells[mk] || "").replace(/[^\d]/g, ""), 10) : NaN;
+  const end = end360(new Date(t.start + "T00:00:00Z"), Number.isFinite(mo) && mo > 0 ? mo : null, SOLO_OF[t.track] || 0);
+  return !end || end.getTime() + 86400000 > paidMs;
 }
 
 const flatHash = (v) => {
@@ -72,7 +89,7 @@ export async function paidUnregistered(rpost, now = Date.now(), { clean = false 
     const paid = rec ? Date.parse(rec.paidAt) : NaN;
     if (!rec || !Number.isFinite(paid)) { drop.push(email); return; }
     const mine = parse(rows[i]) || {};
-    const member = Object.values(mine).some((c) => isMember(c)) || !!manual[i];
+    const member = Object.values(mine).some((c) => coversPurchase(c, paid)) || !!manual[i];
     if (member || now - paid > PAY_KEEP_DAYS * 86400000) { drop.push(email); return; }
     if (now - paid < PAY_WAIT_MIN * 60000) return;
     const fromRows = pickFromRows(mine);
