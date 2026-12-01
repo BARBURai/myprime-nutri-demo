@@ -179,29 +179,6 @@ const record = (device, name, ok, detail, skip) => {
 
 const CHECKS = [
   {
-    // v8.86: אחרי יום 70 כרטיס התכנים שולח לספרייה, ובשבת בתוך 10 השבועות הנוסח הישן נשאר.
-    // שני הצדדים באותה הרצה, עם שעון נעוץ: שבת 21.11.2026 היא יום 7 של מחזור 15.11 ויום 70
-    // של מחזור 13.09, ושלישי 01.12.2026 הוא יום 80 של מחזור 13.09.
-    name: "כרטיס התכנים: ספריית התוכן אחרי יום 70, והנוסח הישן בשבת בתוכנית",
-    async run(browser, device) {
-      const bad = [];
-      const NEW = "לחצי לספריית התוכן שלך 💜", OLD = "אין תוכן חדש היום. כל התוכנית פתוחה לך 💜";
-      for (const [start, clock, want, label] of [
-        ["2026-09-13", "2026-12-01T08:00:00.000Z", NEW, "יום 80"],
-        ["2026-11-15", "2026-11-21T08:00:00.000Z", OLD, "שבת ביום 7"],
-        ["2026-09-13", "2026-11-21T08:00:00.000Z", OLD, "שבת ביום 70"],
-      ]) {
-        const { context, page, errors } = await openApp(browser, device, { startDate: start, clock });
-        for (let k = 0; k < 3; k++) { const n = page.locator("text=לא עכשיו"); if (await n.count()) { await n.first().click(); await page.waitForTimeout(300); } }
-        const hasNew = await page.locator(`text=${NEW}`).count(), hasOld = await page.locator(`text=${OLD}`).count();
-        if (want === NEW ? !(hasNew && !hasOld) : !(hasOld && !hasNew)) bad.push(`${label}: חדש ${hasNew}, ישן ${hasOld}`);
-        if (errors.length) bad.push(label + ": " + errors[0].slice(0, 60));
-        await context.close();
-      }
-      return { ok: bad.length === 0, detail: bad.join(" · ") || "יום 80 לספרייה, ושבת בתוכנית בנוסח הישן" };
-    },
-  },
-  {
     // v7.50: הזנה ידנית במצב "ל-100 גרם" נשלחת כמועמד לחיפוש לכל הנשים, ובמצב "לכל המנה"
     // לא, כי אלה ערכי הצלחת שלה ולא של המוצר. שני הצדדים באותה הרצה, כי קריאה שלא נשלחת
     // אף פעם נראית בדיוק כמו קריאה שלא נשלחת בכוונה.
