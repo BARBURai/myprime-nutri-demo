@@ -11,7 +11,15 @@
 // **פעמיים אותה הודעה באותו יום אינה יוצאת**, כדי שלחיצה כפולה לא תשלח שוב לכולן.
 import webpush from "web-push";
 import { isQuietDay } from "./_hebcal.js";
-import { SUB_HASH, subOpen, parseRec as parseSubRec } from "./_sub.js";
+// **המנוי נקרא כאן ישירות ולא מ-`_sub.js`**, כדי שהקובץ יהיה זהה בדב ובמיין, שאין בו מנוי.
+// אותו כלל של `subOpen`: `paidUntil` כולל את ימי החסד, והיום האחרון בכלל. מסד בלי מנויות
+// מחזיר רשימה ריקה, ואז שום דבר אינו משתנה.
+const SUB_HASH = "admin:subs";
+function subOpen(raw, today) {
+  let r = null;
+  try { r = JSON.parse(raw); } catch (e) { return false; }
+  return !!(r && /^\d{4}-\d{2}-\d{2}$/.test(String(r.paidUntil || "")) && String(today) <= r.paidUntil);
+}
 
 export const PROGRAM_DAYS = 70;
 export const ANNOUNCE_TAG = "announce";
@@ -50,7 +58,7 @@ export function pickTargets(subsRaw, overridesRaw, subRecsRaw, today) {
     else if (o && o.freeze && (!o.freeze.back || !o.freeze.week || today < o.freeze.back)) blocked.add(em.toLowerCase());
   }
   const subbed = new Set();
-  for (const [em, v] of Object.entries(flat(subRecsRaw))) if (subOpen(parseSubRec(v), today)) subbed.add(em.toLowerCase());
+  for (const [em, v] of Object.entries(flat(subRecsRaw))) if (subOpen(v, today)) subbed.add(em.toLowerCase());
   const out = [];
   for (const [endpoint, v] of Object.entries(flat(subsRaw))) {
     let rec = null;
