@@ -121,6 +121,8 @@ async function open(browser, device, patch) {
       // והבדיקה הייתה נעצרת על תיבה ריקה בלי לדעת אם זה המסך או ה-mock.
       if (b && b.mcImport) return json({ ok: true, imported: 2485, keptMc: 0, total: 2485 });
       // התראת ניסיון, v8.62: מעל 2,000 תווים כמו השרת, "ארוכה מדי".
+      // v8.81: הודעה לכל המשתתפות. ספירה, ואז שליחה עם המספר שהוצג.
+      if (b && b.announce) return json(!b.send ? { ok: true, preview: true, women: 12, devices: 15 } : b.expect === 15 ? { ok: true, sent: 14, failed: 0, gone: 1, women: 12, devices: 15 } : { ok: false, error: "changed" });
       if (b && b.testPush) return json(String(b.text || "").length > 2000 ? { ok: false, error: "too_long" } : b.email === "none@test.com" ? { ok: false, error: "no_devices" } : { ok: true, sent: 2 });
       if (b && b.draftFor) return json({ ok: true, answer: "תשובה מנוסחת לבדיקה", based: "kb", why: "לפי הבריף" });
       return json({ ok: true });
@@ -240,6 +242,41 @@ const CHECKS = [
         && noneTxt === "לא נמצאו תשלומים ב-120 הימים האחרונים לפי הטלפון והמייל שלה. אם היא שילמה עם פרטים של מישהו אחר, התשלום לא יופיע כאן." && noneBtn === 1
         && !errs.length;
       return { ok, detail: `לפני ${before} · לשונית ${tab} · טעינה ${loading} · "${r0}" | "${(rows[1]||"").trim()}" · קישור ${link} · פניות ${calls} · כפתור אחרי ${btnAfter} · שנה "${yLoad}" ${rowsDuring}→${yRows} "${yNote}" כפתור ${yBtn} פניות ${yCalls} · "${failTxt}" · "${noneTxt.slice(0,30)}" · שגיאות ${errs[0] || "אין"}` };
+    },
+  },
+  {
+    // v8.81: הודעה לכל המשתתפות הפעילות. מנהל בלבד, קודם ספירה ורק אז שליחה.
+    name: "הודעה לכל המשתתפות: ספירה, אישור ושליחה",
+    async run(browser, device) {
+      const o = await open(browser, device);
+      const p = o.page;
+      await menu(p);
+      await p.locator('[data-anopen="1"]').click(); await p.waitForTimeout(250);
+      const sendBefore = await p.locator('[data-ansend]').count();
+      const title = await p.locator("#ant").inputValue();
+      const body = await p.locator("#anb").inputValue();
+      await p.locator('[data-ancount]').click(); await p.waitForTimeout(400);
+      const cnt = await p.locator('[data-ancnt]').innerText();
+      const btn = await p.locator('[data-ansend]').innerText();
+      const postsBefore = o.posts.filter((x) => x.announce && x.send).length;
+      p.removeAllListeners("dialog");
+      p.once("dialog", (d) => d.dismiss());
+      await p.locator('[data-ansend]').click(); await p.waitForTimeout(300);
+      const afterCancel = o.posts.filter((x) => x.announce && x.send).length;
+      p.once("dialog", (d) => d.accept());
+      await p.locator('[data-ansend]').click(); await p.waitForTimeout(400);
+      const msg = await p.locator('[data-anmsg]').innerText();
+      const sentBody = o.posts.find((x) => x.announce && x.send) || {};
+      await o.ctx.close();
+      const c = await open(browser, device, (d) => Object.assign(d, { owner: false }));
+      await menu(c.page);
+      const clerk = await c.page.locator('[data-anopen="1"]').count();
+      await c.ctx.close();
+      const errs = o.errors.concat(c.errors);
+      const ok = sendBefore === 0 && title === "חדש באפליקציה: כתוביות לסרטונים 💜" && body === "מקישים פעם אחת על הסרטון, ואז על כפתור ה-CC בפס התחתון."
+        && cnt === "12 משתתפות, 15 מכשירים." && btn === "שליחה ל-12 משתתפות" && postsBefore === 0 && afterCancel === 0
+        && sentBody.expect === 15 && msg === "נשלחה ל-12 משתתפות (14 מכשירים). לא הגיעה ל-1 מכשירים." && clerk === 0 && !errs.length;
+      return { ok, detail: `לפני ${sendBefore} · "${title}" · "${cnt}" · "${btn}" · ביטול ${afterCancel} · "${msg}" · פקידה ${clerk} · שגיאות ${errs[0] || "אין"}` };
     },
   },
   {
@@ -1409,7 +1446,7 @@ CHECKS.push({
     const errs = o.errors.concat(c.errors);
     const ok = closed0 === 0 && hint === 0 && dot === "4" && tops.length === 3 && new Set(tops).size === 1 && h < 50
       && work0 === 0 && workOpen.join("|") === "חסרות קבוצה|הקפאה להשלמה|חוזרות מהקפאה השבוע" && work1 === 0
-      && items.join("|") === "עדכון ממניצ'ט וייבוא|צוות המשרד|התראת ניסיון|תיקון שמות מהאקסל|בעיות בגיליון|הוספת משתתפת"
+      && items.join("|") === "עדכון ממניצ'ט וייבוא|צוות המשרד|התראת ניסיון|הודעה לכל המשתתפות|תיקון שמות מהאקסל|בעיות בגיליון|הוספת משתתפת"
       && closedAfter === 0 && addOpen === 1 && clerkItems === 4 && !errs.length;
     return { ok, detail: `סגור ${closed0} · הסבר ${hint} · נקודה "${dot}" · שורות ${tops} גובה ${Math.round(h)} · לטיפול ${work0}/${workOpen.join(",")}/${work1} · תפריט ${items.join(",")} · נסגר ${closedAfter} · הוספה ${addOpen} · פקידה ${clerkItems} · שגיאות ${errs[0] || "אין"}` };
   },

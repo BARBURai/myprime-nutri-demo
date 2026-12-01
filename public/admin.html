@@ -1361,6 +1361,38 @@ function tpMessage(d){
   return "השליחה נכשלה. אפשר לנסות שוב בעוד רגע.";
 }
 
+// ===== הודעה לכל המשתתפות הפעילות, למנהל בלבד. v8.81 =====
+// רון, 01.12.2026: "רק מי שהתוכנית שלה עדיין פעילה שרשומה להתראות, הודעת מערכת בלי חתימה".
+// שני שלבים: קודם השרת סופר כמה יקבלו, ורק אחרי זה כפתור השליחה, עם המספר שעליו. השרת
+// מסרב לשלוח אם המספר השתנה בינתיים, ומסרב לשלוח את אותה הודעה פעמיים באותו יום.
+var AN = { open:false, title:"חדש באפליקציה: כתוביות לסרטונים 💜", text:"מקישים פעם אחת על הסרטון, ואז על כפתור ה-CC בפס התחתון.", busy:false, count:null, msg:"" };
+function anMessage(d){
+  if(d && d.ok && d.preview) return "";
+  if(d && d.ok) return "נשלחה ל-"+d.women+" משתתפות ("+d.sent+" מכשירים)."+(d.failed||d.gone?" לא הגיעה ל-"+(d.failed+d.gone)+" מכשירים.":"");
+  if(d && d.error==="quiet_day") return "בשבת ובחג לא שולחים התראות.";
+  if(d && d.error==="already") return "ההודעה הזאת כבר נשלחה היום.";
+  if(d && d.error==="changed") return "מספר המקבלות השתנה. בדקו שוב ושלחו.";
+  if(d && d.error==="empty") return "חסרה כותרת או גוף להודעה.";
+  return "השליחה נכשלה. אפשר לנסות שוב בעוד רגע.";
+}
+function announceBlock(){
+  if(!DATA.owner || !AN.open) return "";
+  var c = AN.count;
+  return '<div class="card">'+
+    '<div class="row1"><span class="nm">📣 הודעה לכל המשתתפות הפעילות</span>'+
+      '<button class="lnk" data-anopen="0">סגירה</button></div>'+
+    '<div class="note">נשלחת כהתראה למי שרשומה להתראות והתוכנית שלה פעילה (יום 1 עד 70, או מנוי חודשי פתוח). לא למי שבהקפאה. בלי חתימה.</div>'+
+    '<div class="edit" style="display:block"><div>כותרת:</div><input class="field" id="ant" value="'+esc(AN.title)+'"></div>'+
+    '<div class="edit" style="display:block"><div>גוף ההודעה:</div><textarea class="field" id="anb" rows="3">'+esc(AN.text)+'</textarea></div>'+
+    '<div class="edit" style="gap:6px;flex-wrap:wrap">'+
+      '<button class="btn" data-ancount="1"'+(AN.busy?" disabled":"")+'>כמה יקבלו?</button>'+
+      (c ? '<button class="btn p" data-ansend="1"'+(AN.busy?" disabled":"")+'>'+(AN.busy?"שולחת...":"שליחה ל-"+c.women+" משתתפות")+'</button>' : '')+
+    '</div>'+
+    (c ? '<div class="note" data-ancnt="1">'+c.women+' משתתפות, '+c.devices+' מכשירים.</div>' : '')+
+    (AN.msg ? '<div class="note" data-anmsg="1"><b>'+esc(AN.msg)+'</b></div>' : '')+
+  '</div>';
+}
+
 // ===== תיקון שמות מהאקסל, למנהל בלבד. v8.02 =====
 // רון, 11.10.2026: "איך אתה מתכוון שאני אעבור על כל האנשים האלה זה צריך להיות צ'יק צ'יק
 // צ'יק". הקופי אושר: "מאשר". **כל לחיצה היא אישה אחת**, והשם הישן נשמר בשרת לפני כל כתיבה.
@@ -1723,6 +1755,7 @@ function render(){
       '<button class="mi" data-mcshow="1">עדכון ממניצ\'ט וייבוא</button>'+
       (DATA.owner ? '<button class="mi" data-team="1">צוות המשרד</button>' : '')+
       (DATA.owner ? '<button class="mi" data-tpopen="1">התראת ניסיון</button>' : '')+
+      (DATA.owner ? '<button class="mi" data-anopen="1">הודעה לכל המשתתפות</button>' : '')+
       '<button class="mi" data-nfopen="1">תיקון שמות מהאקסל</button>'+
       '<button class="mi'+(VIEW==="probs"?" on":"")+'" data-v="probs">בעיות בגיליון'+(probsN?'<span class="mb">'+probsN+'</span>':'')+'</button>'+
       '<button class="mi'+(VIEW==="add"?" on":"")+'" data-v="add">הוספת משתתפת</button>'+
@@ -1730,6 +1763,7 @@ function render(){
     mcSyncBlock()+
     teamBlock()+
     testPushBlock()+
+    announceBlock()+
     nameFixBlock()+
     '<div class="toolbar'+(SEL?" picked":"")+'">'+
     '<input class="field" id="q" dir="auto" placeholder="🔍 חיפוש לפי שם, טלפון או מייל" value="'+esc(qRaw)+'">'+
@@ -3045,6 +3079,33 @@ function render(){
       .then(function(d){ TP.msg = tpMessage(d); })
       .catch(function(){ TP.msg = tpMessage(null); })
       .then(function(){ TP.busy = false; render(); });
+  }; });
+  // הודעה לכל המשתתפות. v8.81.
+  app.querySelectorAll("[data-anopen]").forEach(function(el){ el.onclick=function(){ AN.open = el.getAttribute("data-anopen")==="1"; AN.msg=""; AN.count=null; render(); }; });
+  [["ant","title"],["anb","text"]].forEach(function(x){
+    var el = document.getElementById(x[0]); if(!el) return;
+    el.oninput = function(){ AN[x[1]] = el.value; };
+  });
+  function anPost(extra){
+    return fetch("/api/admin?key="+encodeURIComponent(KEY),{method:"POST",headers:{"content-type":"application/json"},
+      body:JSON.stringify(Object.assign({announce:true, title:AN.title, text:AN.text}, extra))})
+      .then(function(r){ return r.json(); });
+  }
+  app.querySelectorAll("[data-ancount]").forEach(function(el){ el.onclick=function(){
+    if(AN.busy) return;
+    AN.busy = true; AN.msg = ""; AN.count = null; render();
+    anPost({}).then(function(d){
+      if(d && d.ok && d.preview) AN.count = { women:d.women, devices:d.devices };
+      else AN.msg = anMessage(d);
+    }).catch(function(){ AN.msg = anMessage(null); }).then(function(){ AN.busy = false; render(); });
+  }; });
+  app.querySelectorAll("[data-ansend]").forEach(function(el){ el.onclick=function(){
+    if(AN.busy || !AN.count) return;
+    if(!confirm("לשלוח את ההודעה ל-"+AN.count.women+" משתתפות? אי אפשר לבטל אחרי השליחה.")) return;
+    var exp = AN.count.devices;
+    AN.busy = true; AN.msg = ""; render();
+    anPost({send:true, expect:exp}).then(function(d){ AN.msg = anMessage(d); if(d && d.ok) AN.count = null; })
+      .catch(function(){ AN.msg = anMessage(null); }).then(function(){ AN.busy = false; render(); });
   }; });
   // תיקון שמות מהאקסל. v8.02.
   app.querySelectorAll("[data-nfopen]").forEach(function(el){ el.onclick=function(){
