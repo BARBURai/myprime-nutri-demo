@@ -15,7 +15,7 @@
 //   mc:shadow:<תאריך>  same · diff · onlySheet · onlyMc
 //   mc:diffs     200 הפערים האחרונים, לבדיקה
 
-import { findCol, parseDateToSunday, ymd, slimCells, SHEET_COLS } from "./_sheet.js";
+import { findCol, parseDateToSunday, ymd, slimCells, SHEET_COLS, canonStart } from "./_sheet.js";
 
 export const MC_ROWS = "mc:rows";
 export const MC_BYEMAIL = "mc:byemail";
@@ -157,6 +157,8 @@ const MC_ALIASES = {
   "GLOW- DEMO 💄": "בונוס איפור",
   // **ומה שהתגיות האמיתיות הראו, 30.09.2026:** "אפליקציה" ולא "אפליקציית".
   "אפליקציה תזונה": "אפליקציית תזונה",
+  // v8.80: השם החדש של שדה תאריך ההתחלה במניצ'ט, מ-30.11.2026. ראה canonStart ב-_sheet.js.
+  "FINAL  PERSONAL START (SMART/360)": "360 - FINAL  PERSONAL START",
 };
 export const aliasKey = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(/\s+/).filter(Boolean).sort().join(" ");
 const ALIAS = Object.fromEntries(Object.entries(MC_ALIASES).map(([k, v]) => [aliasKey(k), v]));
@@ -173,7 +175,10 @@ const tagCol = (name) => ALIAS[aliasKey(name)] || FLAG_ALIAS[aliasKey(name)] || 
 // תגית שנשמרה בשם של עמודת כן או לא עם קישוט עוברת לעמודה עצמה. TRUE גובר, ושום עמודה אחרת
 // אינה נוגעת. מחזיר null כשאין מה לסדר, כדי שהייבוא לא יכתוב שורה שלא השתנתה. v7.84.
 export function normalizeFlagKeys(cells) {
-  let out = null;
+  // v8.80: הייבוא מסדר גם שורות ששמורות עם השם החדש של שדה תאריך ההתחלה.
+  const cs = canonStart(cells);
+  let out = cs === cells ? null : cs;
+  cells = cs;
   for (const k of Object.keys(cells)) {
     const col = FLAG_ALIAS[aliasKey(k)];
     if (!col || col === k) continue;
@@ -255,6 +260,7 @@ const START_KEY = "360 - final personal start";
 const PRODUCT_COLS = ["GLOW-FULL", "GLOW-SOLO", "GLOW-PAID", "SMART", "SOLO10WEEK", "SOLO6", "SOLO12"];
 export function isMember(cells) {
   if (!cells) return false;
+  cells = canonStart(cells);
   const sk = Object.keys(cells).find((k) => norm(k) === START_KEY);
   if (sk && DATE_IN.test(String(cells[sk] || ""))) return true;
   return PRODUCT_COLS.some((c) => isTrueCell(cells[c]));
@@ -272,6 +278,7 @@ export const MC_PRUNED = "mc:pruned";
 const TRACK_ORDER = [["SOLO12", ["solo12"]], ["SOLO6", ["solo6"]], ["SMART", ["smart", "solo10week"]]];
 export function trackOf(cells) {
   if (!cells) return null;
+  cells = canonStart(cells);
   const on = new Set(Object.keys(cells).filter((k) => isTrueCell(cells[k])).map(norm));
   const hit = TRACK_ORDER.find(([, cols]) => cols.some((c) => on.has(c)));
   const sk = Object.keys(cells).find((k) => norm(k) === START_KEY);
@@ -322,7 +329,7 @@ const colVal = (cells, name) => {
   return k ? String(cells[k] == null ? "" : cells[k]).trim() : "";
 };
 const startOf = (cells) => {
-  const m = colVal(cells, START_KEY).match(DATE_IN);
+  const m = colVal(canonStart(cells), START_KEY).match(DATE_IN);
   const sun = m ? parseDateToSunday(m[0]) : null;
   return sun ? ymd(sun) : "";
 };
@@ -394,7 +401,8 @@ export async function ingest(body, RU, RT, now = Date.now(), opts = {}) {
   const phone = phoneOf(inc);
   if (!phone) return { status: 400, json: { ok: false, error: "no_phone" } };
   const prev = parseJson(await rpost(RU, RT, ["HGET", MC_ROWS, phone]), null);
-  const cells = Object.assign({}, prev && prev.cells, inc);
+  // v8.80: השורה הקודמת מסודרת לפני המיזוג, כדי ששם חדש ישן שבה לא יגבר על מה שהגיע עכשיו.
+  const cells = canonStart(Object.assign({}, prev && canonStart(prev.cells), canonStart(inc)));
   // בנתונים המלאים כל התגיות מגיעות, ולכן תגית שהייתה ואינה עכשיו הוסרה במניצ'ט.
   // **לפני בדיקת החברות, v8.38**, אחרת תגית קנייה שהוסרה הייתה ממשיכה להחשיב אותה חברה.
   if (tags && prev && Array.isArray(prev.tags)) for (const t of prev.tags) if (!tags.includes(t)) cells[t] = "";

@@ -140,7 +140,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "8.79";
+const ADMIN_VERSION = "8.80";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -1206,7 +1206,8 @@ export default async function handler(req, res) {
     if (!sub) return res.status(200).json({ ok: true, found: false });
     const names = (sub.tags || []).map((t) => t.name);
     const gf = (sub.custom_fields || []).find((f) => f.name === MC_GROUP_FIELD);
-    const sf = (sub.custom_fields || []).find((f) => f.name === MC_START_FIELD);
+    // v8.80: לפי המספר של השדה, כי השם שלו במניצ'ט השתנה ב-30.11.2026.
+    const sf = (sub.custom_fields || []).find((f) => f.id === MC_START_FIELD_ID || f.name === MC_START_FIELD);
     return res.status(200).json({
       ok: true,
       found: true,

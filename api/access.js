@@ -18,7 +18,7 @@
 import { decideAccess, SOLO_10_WEEKS, end360 } from "./_product.js";
 import { cleanEmail } from "./_email.js";
 import { readBonus, ensureCode, PROMO360_START, PROMO360_MONTHS } from "./_ref.js";
-import { fetchSheetText, findCols, SMART_COLS, accessEnd } from "./_sheet.js";
+import { fetchSheetText, findCols, SMART_COLS, accessEnd, canonStart } from "./_sheet.js";
 import { MC_BYEMAIL, MC_DIFFS, mcShadowKey, diffFields, liveRefresh } from "./_mcsync.js";
 import { SUB_HASH, parseRec as parseSubRec } from "./_sub.js";
 // ===== תקרת המתנה ל-Upstash, 3 שניות לפנייה. v7.45 =====
@@ -168,7 +168,8 @@ async function mcShadow(redis, RU, RT, email, header, sheetHits, hitFromCells, r
   const hn = header.map((h) => normHeader(h));
   const mcHits = Object.values(map).map((row) => {
     const byNorm = {};
-    for (const [k, v] of Object.entries(row || {})) byNorm[normHeader(k)] = v;
+    // v8.80: שם חדש של שדה תאריך ההתחלה נקרא כמו הישן.
+    for (const [k, v] of Object.entries(canonStart(row) || {})) byNorm[normHeader(k)] = v;
     // **SMART ו-SOLO10WEEK הם אותה עמודה בזמן המעבר. v7.82.** תגית ששמה SMART חייבת להיספר
     // גם כשכותרת הגיליון עדיין SOLO10WEEK, ולהפך, אחרת כל אחת מהן תירשם כפער.
     const smart = SMART_COLS.map(normHeader).find((h) => /^\s*true\s*$/i.test(String(byNorm[h] || "")));
