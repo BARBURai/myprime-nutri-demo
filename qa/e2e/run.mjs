@@ -179,6 +179,82 @@ const record = (device, name, ok, detail, skip) => {
 
 const CHECKS = [
   {
+    // v8.89: מסלולי ההמשך, שלב 2. כרטיס צר מ-14 ימים לפני סוף הגישה, המסך המלא פעם אחת
+    // מ-7 ימים לפני, ואחרי הסוף ההצעה במקום "הגישה הסתיימה". ושני הצדדים: מוקדם מדי,
+    // ומנויה פעילה, אינן רואות כלום.
+    name: "מסלולי ההמשך: כרטיס, מסך מלא פעם אחת, ומסך אחרי הסוף",
+    async run(browser, device) {
+      const bad = [];
+      const endIn = (n) => new Date(Date.parse(TODAY + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
+      // ביום 60 קופצת "משימה חדשה: צום לסירוגין". המסך המלא ממתין לה בכוונה, ולכן סוגרים אותה.
+      const noFast = async (page) => { if (await page.locator("text=משימה חדשה: צום לסירוגין").count()) { await page.locator("text=לא עכשיו").click(); await page.waitForTimeout(400); } };
+      const look = async (page) => ({
+        card: await page.locator('[data-tut="contcard"]').count(),
+        win: await page.locator('[data-cont="win"]').count(),
+        alt: await page.locator('[data-cont="alt"]').count(),
+        ended: await page.locator('[data-cont="ended"]').count(),
+      });
+      // 1. עשרה ימים לפני: כרטיס, בלי מסך מלא. הקשה פותחת, ✕ סוגר.
+      {
+        const { context, page, errors } = await openApp(browser, device, { day: 60, accessExtra: { cont: { track: "smart", end: endIn(10) } } });
+        await noFast(page);
+        let l = await look(page);
+        if (l.card !== 1 || l.alt || l.win) bad.push(`10 ימים: ${JSON.stringify(l)}`);
+        await page.locator('[data-tut="contcard"]').click(); await page.waitForTimeout(300);
+        l = await look(page);
+        if (l.alt !== 1) bad.push("הקשה על הכרטיס לא פתחה את המסך");
+        const href = await page.locator('[data-cont="pay-monthly"]').getAttribute("href").catch(() => "");
+        if (!/monthly-smart1\?email=qa%40myprime\.co\.il/.test(href || "")) bad.push(`קישור חודשי: ${href}`);
+        const half = await page.locator('[data-cont="pay-half"]').getAttribute("href").catch(() => "");
+        if (!/\/half-299\?/.test(half || "")) bad.push(`קישור חצי שנה: ${half}`);
+        if (!(await page.locator("text=הדרך שלך רק מתחילה").count())) bad.push("אין כותרת הגרסה בלי מספרים");
+        await page.locator("text=✕ סגירה").click(); await page.waitForTimeout(300);
+        if ((await look(page)).alt) bad.push("✕ לא סגר");
+        if (errors.length) bad.push("שגיאה: " + errors[0]);
+        await context.close();
+      }
+      // 2. חמישה ימים לפני, עם מספרים מכובדים: המסך המלא מעצמו, "אחר כך" סוגר, ובטעינה הבאה לא חוזר.
+      {
+        const checkins = {}; const log = [];
+        for (let i = 0; i < 20; i++) { const d = endIn(-i - 6); checkins[d] = { _done: true, ...(i < 7 ? { strength: true } : {}) }; log.push({ id: "x" + i, date: d, name: "תפוח", kcal: 50, p: 0, f: 0, c: 12, g: 100, meal: "בוקר" }); }
+        const { context, page, errors } = await openApp(browser, device, { day: 60, seed: { checkins, log }, accessExtra: { cont: { track: "smart", end: endIn(5) } } });
+        await noFast(page);
+        let l = await look(page);
+        if (l.win !== 1) bad.push(`5 ימים: המסך המלא לא נפתח מעצמו ${JSON.stringify(l)}`);
+        const st = await page.locator('[data-cont="stats"]').innerText().catch(() => "");
+        if (!/20[\s\S]*מדליות/.test(st) || !/7[\s\S]*אימוני כוח/.test(st)) bad.push(`מספרים: ${st}`);
+        if (!(await page.locator("text=תסתכלי כמה דרך עשית").count())) bad.push("אין כותרת עם מספרים");
+        await page.locator("text=אחר כך").click(); await page.waitForTimeout(300);
+        if ((await look(page)).win) bad.push("אחר כך לא סגר");
+        await page.reload({ waitUntil: "domcontentloaded" }); await page.waitForTimeout(2600);
+        await noFast(page);
+        l = await look(page);
+        if (l.win || l.alt) bad.push("המסך המלא חזר אחרי טעינה");
+        if (l.card !== 1) bad.push("הכרטיס נעלם אחרי טעינה");
+        if (errors.length) bad.push("שגיאה: " + errors[0]);
+        await context.close();
+      }
+      // 3. עשרים יום לפני: כלום. 4. מנויה פעילה חמישה ימים לפני: כלום.
+      for (const [label, extra] of [["20 ימים", { cont: { track: "smart", end: endIn(20) } }], ["מנויה", { cont: { track: "smart", end: endIn(5) }, sub: { until: endIn(30), plan: "monthly" } }], ["בלי cont", {}]]) {
+        const { context, page } = await openApp(browser, device, { day: 60, accessExtra: extra });
+        await noFast(page);
+        const l = await look(page);
+        if (l.card || l.win || l.alt) bad.push(`${label}: ${JSON.stringify(l)}`);
+        await context.close();
+      }
+      // 5. אחרי הסוף: ההצעה במקום "הגישה הסתיימה", עם "כבר שילמתי". ובלי cont, הנוסח הישן.
+      for (const withCont of [true, false]) {
+        const { context, page } = await openApp(browser, device, { day: 80, accessExtra: { allowed: false, reason: "expired", ...(withCont ? { cont: { track: "smart", end: endIn(-3) } } : {}) } });
+        const l = await look(page);
+        const old = await page.locator("text=תקופת השימוש באפליקציה הסתיימה").count();
+        if (withCont && (l.ended !== 1 || old || !(await page.locator("text=כבר שילמתי, להיכנס").count()))) bad.push(`אחרי הסוף: ${JSON.stringify(l)} old=${old}`);
+        if (!withCont && (l.ended || !old)) bad.push(`אחרי הסוף בלי cont: ended=${l.ended} old=${old}`);
+        await context.close();
+      }
+      return { ok: bad.length === 0, detail: bad.join(" · ") || "10 ימים: כרטיס, מסך בהקשה וקישורי תשלום · 5 ימים: מסך מלא עם מספרים, פעם אחת · 20 ימים, מנויה ובלי cont: כלום · אחרי הסוף: ההצעה, ובלי cont הנוסח הישן" };
+    },
+  },
+  {
     // v7.50: הזנה ידנית במצב "ל-100 גרם" נשלחת כמועמד לחיפוש לכל הנשים, ובמצב "לכל המנה"
     // לא, כי אלה ערכי הצלחת שלה ולא של המוצר. שני הצדדים באותה הרצה, כי קריאה שלא נשלחת
     // אף פעם נראית בדיוק כמו קריאה שלא נשלחת בכוונה.
