@@ -45,7 +45,7 @@ async function histBuy(body, product, rp) {
 import { giftEvent, giftRetry, GIFT_TAG, GIFT_DATE_FIELD } from "./_gift.js";
 import { addDaysYmd } from "./_product.js";
 import { addMonthsYmd } from "./_product.js";
-import { SUB_HASH, SUB_TAG_ID, SUB_PHOTO_LIMIT, secretOk as subSecretOk, handleCharge as subCharge, sweep as subSweep, cancelSub, payRecurringUrl, parseRec as parseSubRec, subStatus, subPhotoKey } from "./_sub.js";
+import { SUB_HASH, SUB_TAG_ID, SUB_PHOTO_LIMIT, secretOk as subSecretOk, handleCharge as subCharge, sweep as subSweep, cancelSub, payRecurringUrl, parseRec as parseSubRec, subStatus, subPhotoKey, recPlan } from "./_sub.js";
 import { fetchPayments } from "./_payments.js";
 import { loadTargets, summary as announceSummary, sendAll as announceSend, announceLock, ANNOUNCE_TAG, ANNOUNCE_LOG, isQuietDay as announceQuiet } from "./_announce.js";
 import { cleanEmail } from "./_email.js";
@@ -141,7 +141,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "8.87";
+const ADMIN_VERSION = "8.88";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -2153,7 +2153,7 @@ JSON בלבד, בלי שום טקסט אחר:
       glowOverride: (ovr && ovr.glow) ? { glow: ovr.glow, by: ovr.by || "" } : null,
       // המנוי החודשי, כפי שהכרטיס מציג אותו. **בלי רשימת החיובים המלאה**, שאין לה מה לעשות במסך.
       sub: subRec ? {
-        status: subStatus(subRec, today), paidUntil: subRec.paidUntil || "", lastCharge: subRec.lastCharge || "",
+        status: subStatus(subRec, today), plan: recPlan(subRec), paidUntil: subRec.paidUntil || "", lastCharge: subRec.lastCharge || "",
         firstCharge: subRec.firstCharge || "", count: Number(subRec.count) || 0, cancelledAt: subRec.cancelledAt || "",
         cancelledBy: subRec.cancelledBy || "", payEmail: subRec.payEmail || "", matched: subRec.matched || "",
         photoKey: subPhotoKey(pendingBySheetEmail[w.email] || w.email, subRec),

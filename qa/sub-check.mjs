@@ -11,7 +11,7 @@
 // את הצד הזה, כי מנוי שנפתח תמיד נראה בדיוק כמו מנוי שאינו קיים אף פעם.
 
 import { decideAccess } from "../api/_product.js";
-import { normPhone, parseCharge, applyCharge, subOpen, subStatus, resolveWoman, handleCharge, sweep, cancelSub, secretOk, SUB_HASH, subPhotoKey, payRecurringUrl, PAY_RECURRING_PROD, PAY_RECURRING_DEV } from "../api/_sub.js";
+import { normPhone, parseCharge, applyCharge, subOpen, subStatus, resolveWoman, handleCharge, sweep, cancelSub, secretOk, SUB_HASH, subPhotoKey, payRecurringUrl, PAY_RECURRING_PROD, PAY_RECURRING_DEV, planOf, recPlan, planLabel } from "../api/_sub.js";
 import { auditPush } from "../api/_pushaudit.js";
 
 let pass = 0, fail = 0;
@@ -216,7 +216,7 @@ let CSV = "ID,F_NAME,L_NAME,CF_EMAIL,360 - FINAL  PERSONAL START,ביטלה,SOLO
 let gstore = { hash: {}, kv: {} };
 let SUB_BROKEN = false;
 let aiStore = {};
-globalThis.fetch = async (url, opt) => {
+const gateFetch = globalThis.fetch = async (url, opt) => {
   const u = String(url);
   if (u.startsWith("https://sheet.test")) return { ok: true, status: 200, text: async () => CSV };
   if (u.startsWith("https://redis.test")) {
@@ -355,6 +355,60 @@ console.log("\nתזכורת ערב, api/notify.js האמיתי\n");
   check("ובבוקר מנויה אחרי יום 70 אינה מקבלת תוכן חדש, כי אין", !pushed.includes("ep-sub"));
   globalThis.Date = RealDate;
 }
+
+
+// ===== 12. שני מסלולי ההמשך: חודשי 69 וחבילת חצי שנה. v8.88 =====
+console.log("\nשני מסלולי ההמשך, v8.88\n");
+check("product של חבילה הוא half, וכל השאר חודשי", planOf("half-299") === "half" && planOf("monthly-69") === "monthly" && planOf("monthly-smart1") === "monthly" && planOf("") === "monthly");
+check("רשומה ישנה בלי plan היא חודשית", recPlan({ paidUntil: "2026-11-16" }) === "monthly" && recPlan(null) === "monthly");
+check("השמות שאושרו", planLabel("half") === "חבילת חצי שנה" && planLabel("monthly") === "מנוי חודשי" && planLabel(undefined) === "מנוי חודשי");
+const HALF = { ...GOOD, product: "half-299", rowId: "h1", amount: 299, paidUntil: "2027-06-12", recurringId: "" };
+const h1 = applyCharge(null, parseCharge(HALF).c, NOW);
+check("חבילה: נשמרת עם plan=half וסוף הגישה שלה", h1.rec.plan === "half" && h1.rec.paidUntil === "2027-06-12" && h1.rec.hist[0].plan === "half");
+const m1 = applyCharge(null, c1, NOW);
+check("חודשי: plan=monthly", m1.rec.plan === "monthly");
+const toHalf = applyCharge(m1.rec, parseCharge({ ...HALF, chargedAt: "2026-11-12" }).c, NOW);
+check("מחודשי לחבילה: המסלול של החיוב האחרון, והתאריך הגדול", toHalf.rec.plan === "half" && toHalf.rec.paidUntil === "2027-06-12");
+const lateMonthly = applyCharge(toHalf.rec, parseCharge({ ...GOOD, rowId: "late", chargedAt: "2026-10-01", paidUntil: "2026-11-05" }).c, NOW);
+check("חיוב חודשי ישן שמגיע באיחור אינו מחליף את המסלול", lateMonthly.rec.plan === "half");
+{
+  const dh = fakeDeps();
+  dh.st.hash[SUB_HASH] = { "reg@x.com": JSON.stringify(h1.rec) };
+  const rc = await cancelSub({ email: "reg@x.com", by: "טלי" }, dh, NOW);
+  check("ביטול של חבילה: 409, ודף התשלום אינו נקרא בכלל", rc.status === 409 && rc.json.error === "half_no_cancel" && !dh.st.paid);
+  const dn = fakeDeps();
+  const rn = await handleCharge({ ...HALF, email: "nobody@x.com", phone: "0599999999" }, dn, NOW);
+  check("חבילה של מי שאינה רשומה: 200, והמייל לרון בשם החבילה", rn.status === 200 && rn.json.plan === "half" && /^חבילת חצי שנה: /.test(dn.st.mails[0] || ""), JSON.stringify(dn.st.mails));
+  const dm = fakeDeps();
+  await handleCharge({ ...GOOD, email: "nobody@x.com", phone: "0599999999" }, dm, NOW);
+  check("ובחודשי המייל נשאר בשם המנוי החודשי", /^מנוי חודשי: /.test(dm.st.mails[0] || ""));
+}
+
+// השער: המסלול נוסע עם המנוי, ו-cont אומר לאפליקציה מתי להציע.
+CSV = "ID,F_NAME,L_NAME,CF_EMAIL,360 - FINAL  PERSONAL START,ביטלה,SOLO10WEEK\n972541234567,דנה,כהן,dana@x.com,2025-01-05 12:00,,TRUE\n972541234568,רות,לוי,ruth@x.com,2025-01-05 12:00,TRUE,TRUE\n972541234569,נועה,בר,noa@x.com," + israelDay(-3) + " 12:00,,TRUE\n972541234570,שירה,גל,shira@x.com," + israelDay(-3) + " 12:00,,\n972541234571,גלית,רז,galit@x.com,2025-01-05 12:00,,";
+globalThis.fetch = gateFetch;
+aiStore = {}; gstore.kv = {};
+gstore.hash[SUB_HASH] = { "dana@x.com": JSON.stringify({ paidUntil: future, lastCharge: TODAY, plan: "half" }) };
+g = await gate("dana@x.com");
+check("מנויה בחבילה: נכנסת, ו-sub.plan=half", g.allowed === true && g.sub && g.sub.plan === "half", JSON.stringify(g));
+gstore.hash[SUB_HASH] = { "dana@x.com": JSON.stringify({ paidUntil: future, lastCharge: TODAY }) };
+g = await gate("dana@x.com");
+check("רשומה ישנה בלי plan: sub.plan=monthly", g.sub && g.sub.plan === "monthly");
+gstore.hash[SUB_HASH] = {};
+g = await gate("noa@x.com");
+check("סמארט באמצע התוכנית: cont עם track=smart ויום הגישה האחרון", g.allowed === true && g.cont && g.cont.track === "smart" && /^\d{4}-\d{2}-\d{2}$/.test(g.cont.end) && g.cont.end === g.photoUntil, JSON.stringify(g));
+g = await gate("shira@x.com");
+check("360 באמצע התוכנית: track=360", g.allowed === true && g.cont && g.cont.track === "360", JSON.stringify(g.cont));
+g = await gate("dana@x.com");
+check("סמארט שנגמרה: expired עם cont, כדי שהאפליקציה תציע", g.allowed === false && g.reason === "expired" && g.cont && g.cont.track === "smart" && !g.sub, JSON.stringify(g));
+g = await gate("galit@x.com");
+check("360 שנגמרה: expired עם track=360", g.reason === "expired" && g.cont && g.cont.track === "360");
+gstore.hash[SUB_HASH] = { "dana@x.com": JSON.stringify({ paidUntil: israelDay(-1), plan: "half" }) };
+g = await gate("dana@x.com");
+check("חבילה שהסתיימה: expired, ו-hadSub אומר שהייתה לה חבילה", g.reason === "expired" && g.hadSub && g.hadSub.plan === "half" && !g.sub, JSON.stringify(g));
+gstore.hash[SUB_HASH] = {};
+g = await gate("ruth@x.com");
+check("מי שביטלה אינה מקבלת cont", g.reason === "cancelled" && !g.cont);
 
 console.log(`\n${pass} עברו, ${fail} נכשלו\n`);
 process.exit(fail ? 1 : 0);

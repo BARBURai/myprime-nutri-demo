@@ -20,7 +20,7 @@ import { cleanEmail } from "./_email.js";
 import { readBonus, ensureCode, PROMO360_START, PROMO360_MONTHS } from "./_ref.js";
 import { fetchSheetText, findCols, SMART_COLS, accessEnd, canonStart } from "./_sheet.js";
 import { MC_BYEMAIL, MC_DIFFS, mcShadowKey, diffFields, liveRefresh } from "./_mcsync.js";
-import { SUB_HASH, parseRec as parseSubRec } from "./_sub.js";
+import { SUB_HASH, parseRec as parseSubRec, recPlan } from "./_sub.js";
 // ===== תקרת המתנה ל-Upstash, 3 שניות לפנייה. v7.45 =====
 //
 // **כל פנייה כאן כבר עטופה ב-try/catch שנכשל לצד הפתוח**, ולכן תקלה אינה נועלת אישה.
@@ -647,6 +647,7 @@ export default async function handler(req, res) {
   // שומר אותו. **ותקלה בקריאה אינה סוגרת אותה:** היא מסמנת את התשובה `degraded`, והבדיקה
   // החוזרת באפליקציה לעולם אינה מוציאה אישה על תשובה כזאת. ראה v7.74.
   let subUntil = "";
+  let subPlan = "";
   let subRead = true;
   {
     const RUs = process.env.UPSTASH_REDIS_REST_URL, RTs = process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -655,7 +656,7 @@ export default async function handler(req, res) {
         const raw = await redis(RUs, RTs, "HGET", SUB_HASH, email);
         if (raw === undefined) subRead = false;
         const rec = parseSubRec(raw);
-        if (rec && rec.paidUntil) subUntil = String(rec.paidUntil);
+        if (rec && rec.paidUntil) { subUntil = String(rec.paidUntil); subPlan = recPlan(rec); }
       } catch (e) { subRead = false; }
     }
   }
@@ -735,6 +736,10 @@ export default async function handler(req, res) {
   // לה חוץ ממנו: שלושת שיעורי המתנה אם סומנו לה, ואחרת שום דבר מגלו. זה נוסע
   // בשדה `glowFull` עצמו, ולכן המסכים באפליקציה נסגרים מאליהם בלי מסלול נוסף.
   const glowFullNow = decision.glowFullOpen;
+  // **מסלולי ההמשך. v8.88.** מה שהאפליקציה צריכה כדי לדעת מתי להציע: המסלול שלה ויום
+  // הגישה האחרון. **לכולן חוץ מקונת הקורס לבדו**, החלטת רון 02.12.2026. בלי תאריך התחלה
+  // אין ממה לספור, ואין הצעה.
+  const contOf = (end) => (startDate && !glowOnly && end) ? { track: solo === 10 ? "smart" : (solo === 6 || solo === 12) ? "solo" : "360", end } : null;
   // **שאלה חיה במניצ'ט לפני חסימה. v8.79.** ביטול או גישה שנגמרה אצל מי שיש לה שורה בשרת:
   // אולי מניצ'ט כבר השתנה ולא שלח. השורה מתעדכנת, וההכרעה כולה מחושבת מחדש באותם כללים.
   // **הקפאה אינה נשאלת**, כי היא של המשרד. ראה `liveRefresh` ב-`api/_mcsync.js`.
@@ -759,7 +764,7 @@ export default async function handler(req, res) {
     const degraded = !overridesRead || !subRead;
     if (decision.reason === "frozen") return res.status(200).json({ allowed: false, reason: "frozen", configured: true, back: (freeze && freeze.back) || "", degraded });
     if (decision.reason === "cancelled") return res.status(200).json({ allowed: false, reason: "cancelled", configured: true, degraded });
-    return res.status(200).json({ allowed: false, reason: "expired", configured: true, startDate, degraded });
+    return res.status(200).json({ allowed: false, reason: "expired", configured: true, startDate, degraded, cont: contOf(decision.accessEnd), hadSub: subUntil ? { until: subUntil, plan: subPlan } : null });
   }
 
   // 3) optional max-2-concurrent-devices check
@@ -843,5 +848,5 @@ export default async function handler(req, res) {
 
   // `freeze` travels on so the diary can leave the frozen days out of her day strip and
   // label the days before them for what they are. Nothing of hers is deleted.
-  return res.status(200).json({ allowed: true, reason: "ok", configured: true, startDate, phone, glow, glowFull: glowFullNow, glowSoon: decision.glowSoon, glowSoonSolo: !!decision.glowSoonSolo, product: glowOnly ? "glow" : "360", sub: decision.subOn ? { until: subUntil } : null, photoUntil: decision.open360Base ? (decision.accessEnd || "") : "", ref: ref && ref.code && !glowOnly ? { code: ref.code, friends: ref.friends, months: ref.months, via: ref.via, until: decision.end360 } : null, replies, freeze: freeze ? { from: freeze.from || "", back: freeze.back || "", origStart: freeze.origStart || "" } : null });
+  return res.status(200).json({ allowed: true, reason: "ok", configured: true, startDate, phone, glow, glowFull: glowFullNow, glowSoon: decision.glowSoon, glowSoonSolo: !!decision.glowSoonSolo, product: glowOnly ? "glow" : "360", sub: decision.subOn ? { until: subUntil, plan: subPlan } : null, cont: decision.open360Base ? contOf(decision.accessEnd) : null, photoUntil: decision.open360Base ? (decision.accessEnd || "") : "", ref: ref && ref.code && !glowOnly ? { code: ref.code, friends: ref.friends, months: ref.months, via: ref.via, until: decision.end360 } : null, replies, freeze: freeze ? { from: freeze.from || "", back: freeze.back || "", origStart: freeze.origStart || "" } : null });
 }

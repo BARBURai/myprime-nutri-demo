@@ -37,6 +37,21 @@ export function payRecurringUrl(env) {
 
 const low = (s) => String(s || "").trim().toLowerCase();
 
+// ===== שני מסלולי ההמשך. v8.88 =====
+//
+// רון, 02.12.2026: מנוי חודשי ב-69 ₪, מתחדש עד שמבטלים, או **"חבילת חצי שנה"** ב-299 ₪,
+// תשלום אחד (אפשר בתשלומים) ובלי חידוש. דף התשלום שולח את שניהם לאותה כתובת, ומבדיל
+// בשדה `product`: "half-299" לחבילה, וכל השאר חודשי. **רשומה ישנה בלי `plan` היא חודשית**,
+// כי עד כאן היה רק המנוי של 49.
+export const PLAN_LABEL = { monthly: "מנוי חודשי", half: "חבילת חצי שנה" };
+export function planOf(product) {
+  return /half/i.test(String(product || "")) ? "half" : "monthly";
+}
+export function recPlan(rec) {
+  return rec && rec.plan === "half" ? "half" : "monthly";
+}
+export const planLabel = (plan) => PLAN_LABEL[plan === "half" ? "half" : "monthly"];
+
 // הטלפון בגיליון ובמניצ'ט הוא 9725XXXXXXXX, ודף התשלום שולח 05XXXXXXXX.
 export function normPhone(p) {
   let d = String(p || "").replace(/[^\d]/g, "");
@@ -115,6 +130,10 @@ export function applyCharge(prev, c, nowIso) {
   rows.unshift(c.rowId);
   rec.rows = rows.slice(0, ROWS_KEEP);
   rec.paidUntil = (rec.paidUntil && rec.paidUntil > c.paidUntil) ? rec.paidUntil : c.paidUntil;
+  // **המסלול הוא של החיוב האחרון בזמן.** מי שעברה מחודשי לחבילה, או להפך, מוצגת לפי מה
+  // ששילמה לאחרונה. חיוב ישן שמגיע באיחור אינו מחליף את המסלול.
+  const plan = planOf(c.product);
+  if (!rec.lastCharge || c.chargedAt >= rec.lastCharge) rec.plan = plan;
   rec.lastCharge = (rec.lastCharge && rec.lastCharge > c.chargedAt) ? rec.lastCharge : c.chargedAt;
   if (!rec.firstCharge || c.chargedAt < rec.firstCharge) rec.firstCharge = c.chargedAt;
   rec.count = (Number(rec.count) || 0) + 1;
@@ -123,7 +142,7 @@ export function applyCharge(prev, c, nowIso) {
   if (c.recurringId) rec.recurringId = c.recurringId;
   if (c.product) rec.product = c.product;
   const hist = Array.isArray(rec.hist) ? rec.hist.slice() : [];
-  hist.unshift({ at: c.chargedAt, until: c.paidUntil, amount: c.amount, n: c.paymentNum, row: c.rowId });
+  hist.unshift({ at: c.chargedAt, until: c.paidUntil, amount: c.amount, n: c.paymentNum, row: c.rowId, plan });
   rec.hist = hist.slice(0, HIST_KEEP);
   // חיוב שמגיע אחרי שהמנוי הסתיים פותח אותו מחדש, ואז התגית צריכה לחזור.
   if (rec.endedAt && rec.paidUntil >= c.chargedAt) delete rec.endedAt;
@@ -188,7 +207,7 @@ export async function handleCharge(body, deps, nowIso) {
   // **מכאן הכל הוא תוספת, ושום דבר כבר אינו משנה את התשובה לדף התשלום.**
   const notes = [];
   if (who.how !== "none") {
-    try { await deps.log(who.email, { field: "sub", to: rec.paidUntil, n: rec.count }); } catch (e) {}
+    try { await deps.log(who.email, { field: "sub", to: rec.paidUntil, n: rec.count, plan: recPlan(rec) }); } catch (e) {}
     // התגית: בחיוב הראשון, ובכל חיוב שבא אחרי שלא הצליחה או אחרי שהמנוי הסתיים.
     if (!rec.tagged) {
       let t = "failed";
@@ -204,19 +223,20 @@ export async function handleCharge(body, deps, nowIso) {
   const line = `${esc(name)} · ${esc(c.email)} · ${esc(c.phone || "בלי טלפון")} · חיוב ${esc(c.chargedAt)} · גישה עד ${esc(c.paidUntil)}`;
   let subject = "";
   let body2 = "";
+  const lbl = planLabel(recPlan(rec));
   if (who.how === "none") {
-    subject = "מנוי חודשי: חיוב של מי שאינה רשומה אצלנו";
+    subject = lbl + ": חיוב של מי שאינה רשומה אצלנו";
     body2 = `<p>${line}</p><p><b>היא לא נמצאה אצלנו, לא לפי המייל ולא לפי הטלפון${who.ambiguous ? ` (הטלפון רשום אצל כמה כתובות: ${esc(who.ambiguous.join(", "))})` : ""}, ולכן לא נוצרה.</b> החיוב נרשם. אם מוסיפים אותה במסך הניהול בכתובת הזאת, המנוי כבר יחול עליה.</p>`;
   } else if (who.how === "phone") {
-    subject = "מנוי חודשי: המייל בדף התשלום שונה מהרשום אצלנו";
+    subject = lbl + ": המייל בדף התשלום שונה מהרשום אצלנו";
     body2 = `<p>${line}</p><p>היא נמצאה לפי הטלפון, והגישה הוארכה לכתובת הרשומה אצלנו: <b>${esc(who.email)}</b>. היא צריכה להיכנס לאפליקציה עם הכתובת הזאת ולא עם זו ששילמה בה.</p>`;
   }
   if (notes.length) {
-    if (!subject) subject = "מנוי חודשי: התגית במניצ'ט לא נוספה";
+    if (!subject) subject = lbl + ": התגית במניצ'ט לא נוספה";
     body2 += (body2 ? "" : `<p>${line}</p>`) + notes.map((n) => `<p>${esc(n)}</p>`).join("");
   }
   if (subject) { try { await deps.mail(subject, body2); } catch (e) {} }
-  return { status: 200, json: { ok: true, email: who.email, matched: who.how, paidUntil: rec.paidUntil, count: rec.count } };
+  return { status: 200, json: { ok: true, email: who.email, matched: who.how, paidUntil: rec.paidUntil, count: rec.count, plan: recPlan(rec) } };
 }
 
 // ===== הסריקה היומית =====
@@ -246,7 +266,7 @@ export async function sweep(deps, today, nowIso) {
     if (changed) {
       rec.at = nowIso;
       try { await deps.cmd(["HSET", SUB_HASH, em, JSON.stringify(rec)]); } catch (e) { out.failed.push(em); }
-      if (out.ended.includes(em) && rec.matched !== "none") { try { await deps.log(em, { field: "sub_end", to: rec.paidUntil }); } catch (e) {} }
+      if (out.ended.includes(em) && rec.matched !== "none") { try { await deps.log(em, { field: "sub_end", to: rec.paidUntil, plan: recPlan(rec) }); } catch (e) {} }
     }
   }
   if (out.failed.length) {
@@ -265,6 +285,8 @@ export async function cancelSub({ email, by }, deps, nowIso) {
   try { rec = parseRec(await deps.cmd(["HGET", SUB_HASH, em])); }
   catch (e) { return { status: 500, json: { ok: false, error: "store_failed" } }; }
   if (!rec) return { status: 404, json: { ok: false, error: "no_sub" } };
+  // **חבילת חצי שנה אינה מתחדשת, ולכן אין מה לבטל.** אין גם הוראת קבע בדף התשלום.
+  if (recPlan(rec) === "half") return { status: 409, json: { ok: false, error: "half_no_cancel" } };
   let r;
   try { r = await deps.pay({ action: "cancel", email: rec.payEmail || em, by }); }
   catch (e) { return { status: 502, json: { ok: false, error: "pay_failed" } }; }

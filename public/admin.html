@@ -1880,7 +1880,7 @@ function render(){
       : 'הסתיים ב-'+il(w.until||st.end360);
     // קונת הקורס לבדו אינה ב-360 בכלל, ולכן אין לה שורה של תוכנית.
     var lines = (!w.start && st.product === "glow") ? [] : [[prog, v360]];
-    if (st.subOn && w.sub) lines.push(['מנוי חודשי', 'פעיל עד '+il(w.sub.paidUntil)]);
+    if (st.subOn && w.sub) lines.push([w.sub.plan === "half" ? 'חבילת חצי שנה' : 'מנוי חודשי', 'פעיל עד '+il(w.sub.paidUntil)]);
     // חברה מביאה חברה, v8.39. נוסח שרון אישר. "דרך" מציג את השם של מי שהזמינה, או את המייל שלה.
     if (w.ref && w.ref.friends) lines.push(['חברה מביאה חברה', 'הזמינה '+(w.ref.friends === 1 ? 'חברה אחת' : w.ref.friends+' חברות')+' · +'+Math.min(3, w.ref.friends)+(Math.min(3, w.ref.friends) === 1 ? ' חודש' : ' חודשים')]);
     if (w.ref && w.ref.from) {
@@ -1980,22 +1980,26 @@ function render(){
     '</div>';
   }
 
+  // שני מסלולי ההמשך, v8.88. רשומה ישנה בלי `plan` היא חודשית.
+  function subLabel(s){ return s && s.plan === "half" ? 'חבילת חצי שנה' : 'מנוי חודשי'; }
   function subBox(w){
     var s = w.sub;
     if(!s) return '';
+    var half = s.plan === "half";
     var head = s.status === "active" ? 'פעיל עד '+il(s.paidUntil)
       : s.status === "cancelled" ? 'בוטל, גישה עד '+il(s.paidUntil)
       : 'הסתיים ב-'+il(s.paidUntil);
-    var rows = [['חיוב אחרון', il(s.lastCharge)], ['מספר חיובים', String(s.count)]];
+    // בחבילה יש תשלום אחד, ולכן "חיוב אחרון" ו"מספר חיובים" אינם אומרים לפקידה דבר.
+    var rows = half ? [['שולם ב-', il(s.lastCharge)]] : [['חיוב אחרון', il(s.lastCharge)], ['מספר חיובים', String(s.count)]];
     if (s.cancelledAt) rows.push(['בוטל', il(s.cancelledAt)+(s.cancelledBy?' · '+s.cancelledBy:'')]);
     if (s.payEmail && s.payEmail !== w.email && s.payEmail !== w.pendingEmail) rows.push(['שילמה עם המייל', s.payEmail]);
     var L = (DATA && DATA.aiLimits) || {};
     var ai = w.ai || {};
     if (s.status !== "ended") rows.push(['צילומי ארוחה, החודש', typeof ai.subPhotos === "number" ? ai.subPhotos+' מתוך '+(L.subPhotos||30) : 'לא ידוע']);
     return '<div class="statebox">'+
-      '<div class="sthead">מנוי חודשי: '+esc(head)+'</div>'+
+      '<div class="sthead">'+esc(subLabel(s))+': '+esc(head)+'</div>'+
       rows.map(function(r){ return '<div class="stline"><span>'+esc(r[0])+'</span><b>'+esc(r[1])+'</b></div>'; }).join("")+
-      (s.status === "active" ? '<button class="btn" data-subcancel="'+esc(w.email)+'" data-subuntil="'+esc(s.paidUntil)+'">ביטול מנוי</button>' : '')+
+      (s.status === "active" && !half ? '<button class="btn" data-subcancel="'+esc(w.email)+'" data-subuntil="'+esc(s.paidUntil)+'">ביטול מנוי</button>' : '')+
       (s.status === "cancelled" ? '<button class="btn" data-copy="'+esc(subCancelMsg(w))+'">העתקת הודעה אליה</button>' : '')+
     '</div>';
   }
@@ -2089,9 +2093,9 @@ function render(){
       if(L.field === "freeze") return pre + freezeLogText(L);
       if(L.field === "freezeEnd") return pre + freezeEndText(L);
       if(L.field === "email") return pre + 'שינתה לה את כתובת המייל מ-'+esc(L.from)+' ל-'+esc(L.to);
-      if(L.field === "sub") return pre + 'חיוב במנוי החודשי'+(L.n?' מספר '+esc(L.n):'')+' · גישה עד '+esc(il(L.to));
+      if(L.field === "sub") return pre + (L.plan === "half" ? 'קנתה חבילת חצי שנה' : 'חיוב במנוי החודשי'+(L.n?' מספר '+esc(L.n):''))+' · גישה עד '+esc(il(L.to));
       if(L.field === "sub_cancel") return pre + 'ביטלה את המנוי החודשי · גישה עד '+esc(il(L.to));
-      if(L.field === "sub_end") return pre + 'המנוי החודשי הסתיים';
+      if(L.field === "sub_end") return pre + (L.plan === "half" ? 'חבילת חצי שנה הסתיימה' : 'המנוי החודשי הסתיים');
       if(L.field === "bf26") return pre + 'מבצע בלאק נובמבר · +3 חודשים';
       if(L.field === "refby") return pre + 'שייכה אותה לחברה שהזמינה אותה, '+esc(L.to);
       if(L.field === "reffriend") return pre + 'שייכה אליה חברה שהגיעה דרכה, '+esc(L.to);
