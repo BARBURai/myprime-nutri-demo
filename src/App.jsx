@@ -768,7 +768,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-const VERSION = "8.93";
+const VERSION = "8.94";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
@@ -5242,7 +5242,7 @@ function ContOffer({ variant, name, end, stats, pay, onClose, onLater, onPaid })
         {variant !== "ended" && <div onClick={onClose} role="button" style={{ fontSize: 15, color: P.deep, textAlign: "left", marginBottom: 6, cursor: "pointer" }}>✕ סגירה</div>}
         {port}
         {variant === "win" && (<>
-          <div style={h1}>{pre}תסתכלי כמה דרך עשית 💜</div>
+          <div style={h1}>{pre}תסתכלי איזו דרך עשית 💜</div>
           {until}
           <p style={{ ...para, textAlign: "center", margin: "4px 0 0" }}>עוד שבוע, ולפני שהוא נגמר רציתי לעצור איתך רגע.</p>
           {recap}

@@ -233,7 +233,7 @@ const CHECKS = [
         // v8.93: שורת טקסט ולא תיבות, והישג חלופי אחרי שלושת הקבועים (20 ימים ברצף).
         if (process.env.E2E_SHOTS && device.name === "אייפון (מנוע כרום)") { await page.locator('[data-cont="stats"]').scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.E2E_SHOTS}/cont-stats.png` }); }
         if (!/הנה כמה דברים חשובים שהשגת עד כה/.test(st) || !/20[\s\S]*ימים ברצף/.test(st)) bad.push(`שורת ההישגים: ${st}`);
-        if (!(await page.locator("text=תסתכלי כמה דרך עשית").count())) bad.push("אין כותרת עם מספרים");
+        if (!(await page.locator("text=תסתכלי איזו דרך עשית").count())) bad.push("אין כותרת עם מספרים");
         await page.locator("text=אחר כך").click(); await page.waitForTimeout(300);
         if ((await look(page)).win) bad.push("אחר כך לא סגר");
         await page.reload({ waitUntil: "domcontentloaded" }); await page.waitForTimeout(2600);
