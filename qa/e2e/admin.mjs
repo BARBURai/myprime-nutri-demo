@@ -1319,7 +1319,7 @@ CHECKS.push({
 CHECKS.push({
   name: "מנוי חודשי: השורה, הכפתור, וביטול שנכשל",
   async run(browser, device) {
-    const SUB = { status: "active", paidUntil: "2026-11-16", lastCharge: "2026-10-12", firstCharge: "2026-09-12", count: 2, cancelledAt: "", cancelledBy: "", payEmail: "other@gmail.com", matched: "phone" };
+    const SUB = { status: "active", paidUntil: "2026-11-16", lastCharge: "2026-10-12", firstCharge: "2026-09-12", count: 2, cancelledAt: "", cancelledBy: "", payEmail: "other@gmail.com", matched: "phone", nextCharge: "2026-11-12" };
     const patch = (d) => { d.women[0].sub = SUB; d.women[0].ai = { photos: 70, today: 2, subPhotos: 4 }; d.aiLimits = { photos: 70, day: 30, subPhotos: 30 }; return d; };
     const o = await open(browser, device, patch);
     const alerts = [];
@@ -1354,12 +1354,12 @@ CHECKS.push({
     await o.page.waitForTimeout(400);
     const other = await o.page.locator(".card.open").innerText();
     await o.ctx.close();
-    const ok = card.includes("מנוי חודשי: פעיל עד 16.11.2026") && card.includes("4 מתוך 30") && card.includes("other@gmail.com")
+    const ok = card.includes("מנוי חודשי: פעיל · החיוב הבא ב-12.11.2026") && card.includes("4 מתוך 30") && card.includes("other@gmail.com")
       && hasBtn === 1 && o.posts.filter((p) => p.subCancel === "lior5066@gmail.com").length === 2
       && failAlert.includes("שום דבר לא בוטל") && btnAfterFail === "ביטול מנוי"
       && okAlert.includes("16.11.2026") && alerts.some((m) => m.startsWith("לבטל את המנוי החודשי"))
       && !other.includes("מנוי חודשי") && !o.errors.length;
-    return { ok, detail: `שורה ${card.includes("מנוי חודשי: פעיל עד 16.11.2026")} · צילומים ${card.includes("4 מתוך 30")} · כפתור ${hasBtn} · נכשל "${failAlert.slice(0, 40)}" · הצליח "${okAlert.slice(0, 30)}" · בלי מנוי ${!other.includes("מנוי חודשי")} · שגיאות ${o.errors[0] || "אין"}` };
+    return { ok, detail: `שורה ${card.includes("מנוי חודשי: פעיל · החיוב הבא ב-12.11.2026")} · צילומים ${card.includes("4 מתוך 30")} · כפתור ${hasBtn} · נכשל "${failAlert.slice(0, 40)}" · הצליח "${okAlert.slice(0, 30)}" · בלי מנוי ${!other.includes("מנוי חודשי")} · שגיאות ${o.errors[0] || "אין"}` };
   },
 });
 
@@ -1388,8 +1388,8 @@ CHECKS.push({
     const n2 = await o2.page.locator(".card.open button", { hasText: "העתקת הודעה אליה" }).count();
     await o2.ctx.close();
     const WANT = "היי אורלי 🌸\nהמנוי החודשי שלך בוטל, ולא יהיו חיובים נוספים.\nהגישה שלך לאפליקציה נשארת פתוחה עד 16.11.2026, ואפשר להמשיך להשתמש בה כרגיל עד אז.\nאם תרצי לחזור בהמשך, אנחנו כאן.\nצוות מיי פריים";
-    const ok = card.includes("מנוי חודשי: בוטל, גישה עד 16.11.2026") && n === 1 && noCancel === 0 && copied === WANT && n2 === 0 && !o.errors.length && !o2.errors.length;
-    return { ok, detail: `שורה ${card.includes("בוטל, גישה עד 16.11.2026")} · כפתור ${n} · ביטול ${noCancel} · הועתק ${copied === WANT ? "נכון" : JSON.stringify(copied.slice(0, 60))} · בפעיל ${n2} · שגיאות ${o.errors[0] || o2.errors[0] || "אין"}` };
+    const ok = card.includes("מנוי חודשי: בוטל ב-12.10.2026 מהמסך, טלי · פתוח עד 16.11.2026") && n === 1 && noCancel === 0 && copied === WANT && n2 === 0 && !o.errors.length && !o2.errors.length;
+    return { ok, detail: `שורה ${card.includes("בוטל ב-12.10.2026 מהמסך, טלי · פתוח עד 16.11.2026")} · כפתור ${n} · ביטול ${noCancel} · הועתק ${copied === WANT ? "נכון" : JSON.stringify(copied.slice(0, 60))} · בפעיל ${n2} · שגיאות ${o.errors[0] || o2.errors[0] || "אין"}` };
   },
 });
 
