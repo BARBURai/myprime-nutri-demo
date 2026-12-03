@@ -11,7 +11,7 @@
 // את הצד הזה, כי מנוי שנפתח תמיד נראה בדיוק כמו מנוי שאינו קיים אף פעם.
 
 import { decideAccess } from "../api/_product.js";
-import { normPhone, parseCharge, applyCharge, subOpen, subStatus, resolveWoman, handleCharge, sweep, cancelSub, secretOk, SUB_HASH, subPhotoKey, payRecurringUrl, PAY_RECURRING_PROD, PAY_RECURRING_DEV, planOf, recPlan, planLabel, handleEvent, parseEvent, ilDate } from "../api/_sub.js";
+import { normPhone, parseCharge, applyCharge, subOpen, subStatus, resolveWoman, handleCharge, sweep, cancelSub, secretOk, SUB_HASH, subPhotoKey, payRecurringUrl, PAY_RECURRING_PROD, PAY_RECURRING_DEV, planOf, recPlan, planLabel, handleEvent, parseEvent, ilDate, addMonthIso, clampCancelled } from "../api/_sub.js";
 import { auditPush } from "../api/_pushaudit.js";
 
 let pass = 0, fail = 0;
@@ -480,6 +480,41 @@ r = await handleEvent({ event: "cancelled", recurringId: "777" }, e9, NOW, "2026
 check("שמירה שנכשלה: 503 ובלי הודעה, כדי שדף התשלום ינסה שוב", r.status === 503 && !(e9.st.notes || []).length);
 check("אירוע לא מוכר: 400", (await handleEvent({ event: "refund", email: "a@b.co" }, fakeDeps(), NOW)).status === 400);
 check("ilDate", ilDate("2026-12-20") === "20.12.2026" && ilDate("x") === "");
+
+// ===== v8.98: מי שביטלה אינה מקבלת את 15 ימי החסד =====
+console.log("\nv8.98: ביטול נגמר ביום החיוב הבא, בלי ימי חסד\n");
+check("חודש קלנדרי", addMonthIso("2026-12-03") === "2027-01-03" && addMonthIso("2026-12-31") === "2027-01-31");
+check("31 בינואר עובר לסוף פברואר, גם בשנה מעוברת", addMonthIso("2027-01-31") === "2027-02-28" && addMonthIso("2028-01-31") === "2028-02-29");
+const G = { lastCharge: "2026-12-03", paidUntil: "2027-01-18" };
+let e10 = fakeDeps({ pay: { status: 200, json: { ok: true, paidUntil: "2027-01-18", cancelledAt: "2026-12-10" } } });
+e10.st.hash[SUB_HASH] = { "reg@x.com": mkSub(G) };
+r = await cancelSub({ email: "reg@x.com", by: "טלי" }, e10, NOW, "2026-12-10");
+let rec10 = JSON.parse(e10.st.hash[SUB_HASH]["reg@x.com"]);
+check("ביטול מהמסך: פתוחה עד יום החיוב הבא, גם כשדף התשלום שלח את ימי החסד", rec10.paidUntil === "2027-01-03" && rec10.graceUntil === "2027-01-18" && r.json.paidUntil === "2027-01-03");
+check("ובהודעה לוואטסאפ: 03.01.2027", e10.st.notes.length === 1 && e10.st.notes[0][2] === "03.01.2027");
+check("פתוחה ביום החיוב הבא, וסגורה למחרת", subOpen(rec10, "2027-01-03") && !subOpen(rec10, "2027-01-04"));
+e10 = fakeDeps(); e10.st.hash[SUB_HASH] = { "reg@x.com": mkSub(G) };
+r = await handleEvent({ event: "cancelled", reason: "cardcom", recurringId: "777", paidUntil: "2027-01-18" }, e10, NOW, "2026-12-10");
+rec10 = JSON.parse(e10.st.hash[SUB_HASH]["reg@x.com"]);
+check("ביטול בקארדקום: אותו דבר, ובהודעה 03.01.2027", rec10.paidUntil === "2027-01-03" && e10.st.notes[0][2] === "03.01.2027");
+r = await handleEvent({ event: "declined", recurringId: "777", paidUntil: "2027-01-18" }, e10, NOW, "2026-12-12");
+check("דיווח מאוחר יותר אינו מחזיר לה את ימי החסד", JSON.parse(e10.st.hash[SUB_HASH]["reg@x.com"]).paidUntil === "2027-01-03");
+e10 = fakeDeps(); e10.st.hash[SUB_HASH] = { "reg@x.com": mkSub(G) };
+await handleEvent({ event: "declined", recurringId: "777", paidUntil: "2027-01-18" }, e10, NOW, "2027-01-03");
+check("חיוב שנכשל ולא ביטלה: 15 ימי החסד נשארים", JSON.parse(e10.st.hash[SUB_HASH]["reg@x.com"]).paidUntil === "2027-01-18");
+e10 = fakeDeps(); e10.st.hash[SUB_HASH] = { "reg@x.com": mkSub(G) };
+await handleEvent({ event: "declined", recurringId: "777" }, e10, NOW, "2027-01-03");
+r = await handleEvent({ event: "cancelled", recurringId: "777" }, e10, NOW, "2027-01-06");
+rec10 = JSON.parse(e10.st.hash[SUB_HASH]["reg@x.com"]);
+check("ביטלה בתוך ימי החסד: הגישה נגמרת היום, ולא נפתחת אחורה", rec10.paidUntil === "2027-01-06" && subOpen(rec10, "2027-01-06") && !subOpen(rec10, "2027-01-07"));
+const back10 = applyCharge({ ...JSON.parse(mkSub(G)), cancelledAt: "2026-12-10", paidUntil: "2027-01-03", graceUntil: "2027-01-18" }, parseCharge({ ...GOOD, rowId: "r10", chargedAt: "2027-02-01", paidUntil: "2027-03-16" }).c, NOW).rec;
+check("נרשמה מחדש אחרי ביטול: תאריך חדש, והסימון יורד", back10.paidUntil === "2027-03-16" && !back10.cancelledAt && !back10.graceUntil);
+{ const h = { ...G, cancelledAt: "2026-12-10", plan: "half" }; clampCancelled(h, "2026-12-10");
+  const o = { paidUntil: "2027-01-18", cancelledAt: "2026-12-10" }; clampCancelled(o, "2026-12-10");
+  const n = { ...G }; clampCancelled(n, "2026-12-10");
+  check("לא נוגע: חבילת חצי שנה, רשומה בלי תאריך חיוב, ומי שלא ביטלה", h.paidUntil === "2027-01-18" && o.paidUntil === "2027-01-18" && n.paidUntil === "2027-01-18"); }
+{ const x = { ...G, paidUntil: "2026-12-20", cancelledAt: "2027-01-10" }; clampCancelled(x, "2027-01-10");
+  check("גישה שכבר נגמרה אינה נפתחת מחדש", x.paidUntil === "2026-12-20"); }
 
 console.log(`\n${pass} עברו, ${fail} נכשלו\n`);
 process.exit(fail ? 1 : 0);

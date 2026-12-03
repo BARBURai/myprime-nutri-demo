@@ -141,7 +141,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "8.97";
+const ADMIN_VERSION = "8.98";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -1047,7 +1047,7 @@ export default async function handler(req, res) {
     if (typeof body === "string") { try { body = JSON.parse(body); } catch (e) { body = {}; } }
     if (!RU || !RT) return res.status(500).json({ ok: false, error: "no_store" });
     const by = me.owner ? (String((body && body.by) || "").trim().slice(0, 40) || "מנהל") : me.name;
-    const out = await cancelSub({ email: String((body && body.subCancel) || ""), by }, subDeps(RU, RT, by), new Date().toISOString());
+    const out = await cancelSub({ email: String((body && body.subCancel) || ""), by }, subDeps(RU, RT, by), new Date().toISOString(), israelDay(0));
     return res.status(out.status).json(out.json);
   }
 

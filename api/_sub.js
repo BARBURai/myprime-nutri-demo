@@ -77,10 +77,30 @@ export function parseRec(raw) {
   try { const r = JSON.parse(raw); return r && typeof r === "object" ? r : null; } catch (e) { return null; }
 }
 
-// **האם המנוי פותח לה את האפליקציה היום.** `paidUntil` כבר כולל את ארבעת ימי החסד, והיום
+// **האם המנוי פותח לה את האפליקציה היום.** `paidUntil` כולל את 15 ימי החסד, ואחרי ביטול
+// מקוצר ליום החיוב הבא (`clampCancelled`). והיום
 // האחרון עצמו בכלל.
 export function subOpen(rec, today) {
   return !!(rec && DATE_RE.test(String(rec.paidUntil || "")) && String(today) <= rec.paidUntil);
+}
+
+// ===== סוף הגישה אחרי ביטול. v8.98, החלטת רון =====
+//
+// `paidUntil` שדף התשלום שולח כולל את 15 ימי החסד, והם נועדו **רק** לחיוב שנכשל. **מי
+// שביטלה פתוחה עד יום החיוב הבא**, כלומר חודש קלנדרי מהחיוב האחרון, בלי ימי חסד. 31 בינואר
+// עובר לסוף פברואר. וכשיום החיוב הבא כבר עבר (ביטלה אחרי חיוב שנכשל), היא פתוחה עד היום.
+// **לעולם אינו מאריך**, ותאריך שכבר נגמר נשאר. חבילת חצי שנה אינה מתבטלת ולכן אינה כאן.
+export function addMonthIso(d) {
+  const [y, m, dd] = String(d).split("-").map(Number);
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m, Math.min(dd, last))).toISOString().slice(0, 10);
+}
+export function clampCancelled(rec, today) {
+  if (!rec || !rec.cancelledAt || recPlan(rec) === "half") return;
+  if (!DATE_RE.test(String(rec.lastCharge || "")) || !DATE_RE.test(String(rec.paidUntil || ""))) return;
+  let end = addMonthIso(rec.lastCharge);
+  if (today && end < today && rec.paidUntil >= today) end = today;
+  if (end < rec.paidUntil) { rec.graceUntil = rec.paidUntil; rec.paidUntil = end; }
 }
 
 // מה מוצג לפקידה. **"בוטל" רק כל עוד הגישה עדיין רצה**, ומשם זה "הסתיים", כמו בנוסח של רון.
@@ -159,7 +179,7 @@ export function applyCharge(prev, c, nowIso) {
   // חיוב שמגיע אחרי שהמנוי הסתיים פותח אותו מחדש, ואז התגית צריכה לחזור.
   if (rec.endedAt && rec.paidUntil >= c.chargedAt) delete rec.endedAt;
   // וחיוב שמגיע אחרי ביטול הוא הרשמה מחדש, כי הוראה שבוטלה אינה גובה יותר.
-  if (rec.cancelledAt && c.chargedAt > rec.cancelledAt) { delete rec.cancelledAt; delete rec.cancelledBy; delete rec.cancelTagged; }
+  if (rec.cancelledAt && c.chargedAt > rec.cancelledAt) { delete rec.cancelledAt; delete rec.cancelledBy; delete rec.cancelTagged; delete rec.graceUntil; }
   // וחיוב שעבר אחרי חיוב שנכשל: הכרטיס עבר, ואין יותר מה להציג.
   if (rec.declinedAt && c.chargedAt >= rec.declinedAt) { delete rec.declinedAt; delete rec.declinedStatus; delete rec.declineTold; }
   rec.at = nowIso;
@@ -296,7 +316,7 @@ export async function sweep(deps, today, nowIso) {
 //
 // deps.pay(body) מחזיר { status, json }. **רק 200 משנה משהו אצלנו.** 502 אומר שקארדקום לא
 // ענתה ושום דבר לא בוטל, ולכן המסך חייב לומר שהביטול נכשל.
-export async function cancelSub({ email, by }, deps, nowIso) {
+export async function cancelSub({ email, by }, deps, nowIso, today) {
   const em = low(email);
   let rec;
   try { rec = parseRec(await deps.cmd(["HGET", SUB_HASH, em])); }
@@ -315,6 +335,7 @@ export async function cancelSub({ email, by }, deps, nowIso) {
     rec.cancelledBy = String(by || "").slice(0, 40);
   }
   if (DATE_RE.test(String(j.paidUntil || "")) && j.paidUntil > (rec.paidUntil || "")) rec.paidUntil = j.paidUntil;
+  clampCancelled(rec, today || String(nowIso).slice(0, 10));
   rec.at = nowIso;
   // התגית לוואטסאפ: פעם אחת לכל ביטול. ביטול שהגיע קודם מקארדקום כבר שלח.
   const tellHer = !rec.cancelTagged;
@@ -412,12 +433,14 @@ export async function handleEvent(body, deps, nowIso, today) {
     if (rec.cancelledAt) return { status: 200, json: { ok: true, dup: true, email: em } };
     rec.cancelledAt = day;
     rec.cancelledBy = "קארדקום";
-    tell = open && !rec.cancelTagged;
+    clampCancelled(rec, day);
+    tell = open && subOpen(rec, day) && !rec.cancelTagged;
   } else {
     // **ביום החיוב שנכשל לא שולחים לה דבר**, החלטת רון: רוב החיובים מסתדרים בתוך 15 ימי
     // החסד. ההודעה יוצאת בסריקה הלילית, ביום שהגישה נסגרת. כאן רק נרשם, לכרטיס במסך.
     if (!rec.declinedAt) rec.declinedAt = day;
     rec.declinedStatus = e.status;
+    clampCancelled(rec, day);
   }
   rec.at = nowIso;
   try { await deps.cmd(["HSET", SUB_HASH, em, JSON.stringify(rec)]); }
