@@ -11,7 +11,7 @@
 // את הצד הזה, כי מנוי שנפתח תמיד נראה בדיוק כמו מנוי שאינו קיים אף פעם.
 
 import { decideAccess } from "../api/_product.js";
-import { normPhone, parseCharge, applyCharge, subOpen, subStatus, resolveWoman, handleCharge, sweep, cancelSub, secretOk, SUB_HASH, subPhotoKey, payRecurringUrl, PAY_RECURRING_PROD, PAY_RECURRING_DEV, planOf, recPlan, planLabel } from "../api/_sub.js";
+import { normPhone, parseCharge, applyCharge, subOpen, subStatus, resolveWoman, handleCharge, sweep, cancelSub, secretOk, SUB_HASH, subPhotoKey, payRecurringUrl, PAY_RECURRING_PROD, PAY_RECURRING_DEV, planOf, recPlan, planLabel, handleEvent, parseEvent, ilDate } from "../api/_sub.js";
 import { auditPush } from "../api/_pushaudit.js";
 
 let pass = 0, fail = 0;
@@ -86,6 +86,7 @@ function fakeDeps(opt = {}) {
     loadList: async () => { if (opt.listDown) throw new Error("down"); return LIST; },
     loadEmailOld: async () => ({}),
     tag: async (phone, on) => { st.tags.push([phone, on]); return opt.tag || "ok"; },
+    notify: async (phone, kind, until) => { st.notes = st.notes || []; st.notes.push([phone, kind, until]); return opt.notify || "ok"; },
     mail: async (s, h) => { st.mails.push(s); },
     log: async (em, e) => { st.logs.push([em, e.field]); },
     bump: async () => { st.bumps++; },
@@ -97,13 +98,13 @@ let d = fakeDeps();
 let r = await handleCharge({ ...GOOD, email: "reg@x.com" }, d, NOW);
 const saved = JSON.parse(d.st.hash[SUB_HASH]["reg@x.com"]);
 check("רשומה: 200 ונשמרה תחת המייל", r.status === 200 && saved.paidUntil === "2026-11-16");
-check("התגית נוספה בחיוב הראשון, לפי הטלפון", d.st.tags.length === 1 && d.st.tags[0][1] === true && saved.tagged === true);
+check("v8.96: את התגית מוסיף דף התשלום. אצלנו לא נקראת, רק מסומנת להורדה", d.st.tags.length === 0 && saved.tagged === true);
 check("שורה ביומן השינויים של הכרטיס", d.st.logs.some((l) => l[0] === "reg@x.com" && l[1] === "sub"));
 check("ולרון לא נשלח מייל, כי אין מה לדווח", d.st.mails.length === 0);
 r = await handleCharge({ ...GOOD, email: "reg@x.com" }, d, NOW);
-check("אותו rowId שוב: 200, dup, והתגית לא נקראה שוב", r.status === 200 && r.json.dup && d.st.tags.length === 1);
+check("אותו rowId שוב: 200, dup", r.status === 200 && r.json.dup && d.st.tags.length === 0);
 r = await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "r2", chargedAt: "2026-11-12", paidUntil: "2026-12-16" }, d, NOW);
-check("חיוב חודשי: מאריך, והתגית לא נקראת שוב", r.json.paidUntil === "2026-12-16" && d.st.tags.length === 1);
+check("חיוב חודשי: מאריך, ושום תגית לא נקראת", r.json.paidUntil === "2026-12-16" && d.st.tags.length === 0);
 
 d = fakeDeps();
 r = await handleCharge({ ...GOOD, email: "other@gmail.com" }, d, NOW);
@@ -127,9 +128,7 @@ check("רשימה שלא נקראה: 503, ולא 'לא רשומה'", r.status ==
 d = fakeDeps({ tag: "failed" });
 r = await handleCharge({ ...GOOD, email: "reg@x.com" }, d, NOW);
 check("מניצ'ט לא ענה: החיוב עדיין 200 ונשמר", r.status === 200 && !!d.st.hash[SUB_HASH]["reg@x.com"]);
-check("ורון מקבל מייל שהתגית לא נוספה", d.st.mails.length === 1);
-r = await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "r2", chargedAt: "2026-11-12", paidUntil: "2026-12-16" }, d, NOW);
-check("והחיוב הבא מנסה את התגית שוב", d.st.tags.length === 2);
+check("ומניצ'ט אינו נשאל בחיוב, ולכן אין מייל", d.st.mails.length === 0 && d.st.tags.length === 0);
 r = await handleCharge({ ...GOOD, rowId: "" }, fakeDeps(), NOW);
 check("גוף פגום: 400", r.status === 400);
 
@@ -409,6 +408,63 @@ check("חבילה שהסתיימה: expired, ו-hadSub אומר שהייתה ל�
 gstore.hash[SUB_HASH] = {};
 g = await gate("ruth@x.com");
 check("מי שביטלה אינה מקבלת cont", g.reason === "cancelled" && !g.cont);
+
+// ===== v8.96: ביטול בקארדקום, חיוב שנכשל, והתגית לוואטסאפ =====
+console.log("\nv8.96: תגיות הביטול והחיוב שנכשל\n");
+const OPEN_UNTIL = "2026-12-20";
+const mkSub = (extra = {}) => JSON.stringify({ paidUntil: OPEN_UNTIL, payEmail: "pay@gmail.com", phone: "972541234567", recurringId: "777", tagged: true, matched: "email", ...extra });
+let e9 = fakeDeps(); e9.st.hash[SUB_HASH] = { "reg@x.com": mkSub() };
+r = await handleEvent({ event: "cancelled", reason: "cardcom", email: "pay@gmail.com", recurringId: "777", paidUntil: OPEN_UNTIL }, e9, NOW, "2026-12-03");
+let rec9 = JSON.parse(e9.st.hash[SUB_HASH]["reg@x.com"]);
+check("ביטול בקארדקום: 200, נמצאה לפי ההוראה, ומסומנת בוטלה בקארדקום", r.status === 200 && rec9.cancelledAt === "2026-12-03" && rec9.cancelledBy === "קארדקום");
+check("והגישה לא קוצרה", rec9.paidUntil === OPEN_UNTIL && subOpen(rec9, "2026-12-03"));
+check("התגית לוואטסאפ נשלחה פעם אחת, עם התאריך בפורמט שלנו", e9.st.notes.length === 1 && e9.st.notes[0][1] === "cancel" && e9.st.notes[0][2] === "20.12.2026" && rec9.cancelTagged === true);
+check("ושורה ביומן: בוטל בקארדקום", e9.st.logs.some((l) => l[1] === "sub_cancel"));
+r = await handleEvent({ event: "cancelled", email: "pay@gmail.com", recurringId: "777" }, e9, NOW, "2026-12-03");
+check("אותו ביטול שוב: dup, ואין הודעה שנייה", r.json.dup === true && e9.st.notes.length === 1);
+r = await cancelSub({ email: "reg@x.com", by: "טלי" }, e9, NOW);
+check("ואחריו הכפתור במסך: אין הודעה שנייה", e9.st.notes.length === 1);
+
+e9 = fakeDeps(); e9.st.hash[SUB_HASH] = { "reg@x.com": mkSub() };
+r = await cancelSub({ email: "reg@x.com", by: "טלי" }, e9, NOW);
+check("ביטול מהמסך: התגית לוואטסאפ נשלחת", r.status === 200 && e9.st.notes.length === 1 && e9.st.notes[0][1] === "cancel");
+r = await handleEvent({ event: "cancelled", recurringId: "777" }, e9, NOW, "2026-12-03");
+check("והדיווח מקארדקום שמגיע אחריו: dup, בלי הודעה שנייה", r.json.dup === true && e9.st.notes.length === 1);
+
+e9 = fakeDeps({ pay: { status: 502, json: { ok: false } } }); e9.st.hash[SUB_HASH] = { "reg@x.com": mkSub() };
+r = await cancelSub({ email: "reg@x.com", by: "טלי" }, e9, NOW);
+check("ביטול שנכשל בדף התשלום: אין הודעה אליה", r.status === 502 && !(e9.st.notes || []).length);
+
+e9 = fakeDeps(); e9.st.hash[SUB_HASH] = { "reg@x.com": mkSub() };
+r = await handleEvent({ event: "declined", status: "DECLINED", phone: "0541234567" }, e9, NOW, "2026-12-03");
+rec9 = JSON.parse(e9.st.hash[SUB_HASH]["reg@x.com"]);
+check("חיוב שנכשל: נמצאה לפי הטלפון, מסומן, והגישה לא זזה", r.status === 200 && rec9.declinedAt === "2026-12-03" && rec9.paidUntil === OPEN_UNTIL && !rec9.cancelledAt);
+check("והודעת חיוב שנכשל נשלחה", e9.st.notes.length === 1 && e9.st.notes[0][1] === "decline");
+r = await handleEvent({ event: "declined", status: "DECLINED", phone: "0541234567" }, e9, NOW, "2026-12-04");
+check("ניסיון חוזר של קארדקום באותה תקופה: אין הודעה שנייה", e9.st.notes.length === 1);
+rec9 = applyCharge(JSON.parse(e9.st.hash[SUB_HASH]["reg@x.com"]), parseCharge({ ...GOOD, rowId: "rz", chargedAt: "2026-12-05", paidUntil: "2027-01-09" }).c, NOW).rec;
+check("חיוב שעבר אחריו: הסימון נמחק", !rec9.declinedAt && !rec9.declinedFor);
+
+e9 = fakeDeps(); e9.st.hash[SUB_HASH] = { "reg@x.com": mkSub({ cancelledAt: "2026-12-01" }) };
+r = await handleEvent({ event: "declined", recurringId: "777" }, e9, NOW, "2026-12-03");
+check("חיוב שנכשל אצל מי שכבר ביטלה: אין הודעה", !(e9.st.notes || []).length);
+e9 = fakeDeps(); e9.st.hash[SUB_HASH] = { "reg@x.com": mkSub({ paidUntil: "2026-11-30" }) };
+r = await handleEvent({ event: "cancelled", recurringId: "777" }, e9, NOW, "2026-12-03");
+check("ביטול שמגיע אחרי שהגישה כבר נגמרה: נרשם, ואין הודעה 'פתוחה עד'", r.status === 200 && !(e9.st.notes || []).length);
+e9 = fakeDeps(); e9.st.hash[SUB_HASH] = { "reg@x.com": mkSub({ plan: "half" }) };
+r = await handleEvent({ event: "cancelled", recurringId: "777" }, e9, NOW, "2026-12-03");
+check("חבילת חצי שנה: מתעלמים", r.json.ignored === "half" && !JSON.parse(e9.st.hash[SUB_HASH]["reg@x.com"]).cancelledAt);
+e9 = fakeDeps(); e9.st.hash[SUB_HASH] = { "reg@x.com": mkSub() };
+r = await handleEvent({ event: "cancelled", email: "nobody@x.com", phone: "0599999999" }, e9, NOW, "2026-12-03");
+check("לא נמצאה: 200 ומייל לרון, ושום דבר לא השתנה", r.status === 200 && r.json.found === false && e9.st.mails.length === 1 && !JSON.parse(e9.st.hash[SUB_HASH]["reg@x.com"]).cancelledAt);
+e9 = fakeDeps({ notify: "failed" }); e9.st.hash[SUB_HASH] = { "reg@x.com": mkSub() };
+r = await handleEvent({ event: "cancelled", recurringId: "777" }, e9, NOW, "2026-12-03");
+check("מניצ'ט לא ענה: הביטול נשמר, 200, ורון מקבל מייל", r.status === 200 && JSON.parse(e9.st.hash[SUB_HASH]["reg@x.com"]).cancelledAt && e9.st.mails.length === 1);
+e9 = fakeDeps({ hsetDown: true }); e9.st.hash[SUB_HASH] = { "reg@x.com": mkSub() };
+r = await handleEvent({ event: "cancelled", recurringId: "777" }, e9, NOW, "2026-12-03");
+check("שמירה שנכשלה: 503 ובלי הודעה, כדי שדף התשלום ינסה שוב", r.status === 503 && !(e9.st.notes || []).length);
+check("אירוע לא מוכר: 400", (await handleEvent({ event: "refund", email: "a@b.co" }, fakeDeps(), NOW)).status === 400);
+check("ilDate", ilDate("2026-12-20") === "20.12.2026" && ilDate("x") === "");
 
 console.log(`\n${pass} עברו, ${fail} נכשלו\n`);
 process.exit(fail ? 1 : 0);

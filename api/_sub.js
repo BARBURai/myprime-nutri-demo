@@ -21,6 +21,16 @@ export const SUB_HASH = "admin:subs";
 export const SUB_TAG_ID = 98746811;
 export const SUB_TAG_NAME = "מנוי חודשי - פעיל";
 export const SUB_PHOTO_LIMIT = 30;
+// ===== תגיות במניצ'ט, v8.96. החלטת רון, 03.12.2026 =====
+// **הוספת תגית המסלול נעשית בדף התשלום בלבד**, שם היא מפעילה את אישור הקנייה. אצלנו רק
+// מורידים אותה, ביום שהגישה נגמרת. תגית לכל מסלול: 98746811 חודשי, 103599614 חצי שנה.
+export const SUB_TAG_HALF_ID = 103599614;
+export const SUB_PLAN_TAG_IDS = [SUB_TAG_ID, SUB_TAG_HALF_ID];
+// **בכל ביטול, ובכל חיוב שנכשל, מכל מקום שהגיע**, נכתב קודם השדה עם התאריך שהגישה פתוחה
+// עד אליו, ואז התגית מוסרת ומתווספת מחדש, כדי שהאוטומציה במניצ'ט תירה גם בפעם השנייה.
+export const SUB_CANCEL_TAG = "מנוי חודשי - בוטל";
+export const SUB_DECLINE_TAG = "מנוי חודשי - חיוב נכשל";
+export const SUB_UNTIL_FIELD = "מנוי - גישה עד";
 // כמה מזהי חיוב נשמרים כדי לזהות חיוב שהגיע פעמיים. חמש שנים של חיובים חודשיים.
 const ROWS_KEEP = 60;
 const HIST_KEEP = 24;
@@ -36,6 +46,8 @@ export function payRecurringUrl(env) {
 }
 
 const low = (s) => String(s || "").trim().toLowerCase();
+// 2026-12-31 → 31.12.2026, כמו בכל מסך אצלנו. זה מה שנכתב לשדה במניצ'ט.
+export const ilDate = (d) => DATE_RE.test(String(d || "")) ? String(d).split("-").reverse().join(".") : "";
 
 // ===== שני מסלולי ההמשך. v8.88 =====
 //
@@ -147,7 +159,9 @@ export function applyCharge(prev, c, nowIso) {
   // חיוב שמגיע אחרי שהמנוי הסתיים פותח אותו מחדש, ואז התגית צריכה לחזור.
   if (rec.endedAt && rec.paidUntil >= c.chargedAt) delete rec.endedAt;
   // וחיוב שמגיע אחרי ביטול הוא הרשמה מחדש, כי הוראה שבוטלה אינה גובה יותר.
-  if (rec.cancelledAt && c.chargedAt > rec.cancelledAt) { delete rec.cancelledAt; delete rec.cancelledBy; }
+  if (rec.cancelledAt && c.chargedAt > rec.cancelledAt) { delete rec.cancelledAt; delete rec.cancelledBy; delete rec.cancelTagged; }
+  // וחיוב שעבר אחרי חיוב שנכשל: הכרטיס עבר, ואין יותר מה להציג.
+  if (rec.declinedAt && c.chargedAt >= rec.declinedAt) { delete rec.declinedAt; delete rec.declinedFor; delete rec.declinedStatus; }
   rec.at = nowIso;
   return { rec, dup: false };
 }
@@ -208,14 +222,11 @@ export async function handleCharge(body, deps, nowIso) {
   const notes = [];
   if (who.how !== "none") {
     try { await deps.log(who.email, { field: "sub", to: rec.paidUntil, n: rec.count, plan: recPlan(rec) }); } catch (e) {}
-    // התגית: בחיוב הראשון, ובכל חיוב שבא אחרי שלא הצליחה או אחרי שהמנוי הסתיים.
+    // **את התגית מוסיף דף התשלום, v8.96.** כאן רק מסמנים שהיא קיימת, כדי שהסריקה תוריד אותה
+    // ביום שהגישה נגמרת.
     if (!rec.tagged) {
-      let t = "failed";
-      try { t = await deps.tag(rec.phone || c.phone, true); } catch (e) {}
-      if (t === "ok") {
-        rec.tagged = true;
-        try { await deps.cmd(["HSET", SUB_HASH, who.email, JSON.stringify(rec)]); } catch (e) {}
-      } else if (t !== "off") notes.push(t === "not_found" ? "התגית במניצ'ט לא נוספה: לא נמצאה שם רשומה לפי הטלפון " + (rec.phone || c.phone || "(אין)") : "התגית במניצ'ט לא נוספה: מניצ'ט לא ענה. ננסה שוב בחיוב הבא");
+      rec.tagged = true;
+      try { await deps.cmd(["HSET", SUB_HASH, who.email, JSON.stringify(rec)]); } catch (e) {}
     }
     try { await deps.bump(); } catch (e) {}
   }
@@ -232,7 +243,7 @@ export async function handleCharge(body, deps, nowIso) {
     body2 = `<p>${line}</p><p>היא נמצאה לפי הטלפון, והגישה הוארכה לכתובת הרשומה אצלנו: <b>${esc(who.email)}</b>. היא צריכה להיכנס לאפליקציה עם הכתובת הזאת ולא עם זו ששילמה בה.</p>`;
   }
   if (notes.length) {
-    if (!subject) subject = lbl + ": התגית במניצ'ט לא נוספה";
+    if (!subject) subject = lbl + ": מניצ'ט";
     body2 += (body2 ? "" : `<p>${line}</p>`) + notes.map((n) => `<p>${esc(n)}</p>`).join("");
   }
   if (subject) { try { await deps.mail(subject, body2); } catch (e) {} }
@@ -270,7 +281,7 @@ export async function sweep(deps, today, nowIso) {
     }
   }
   if (out.failed.length) {
-    try { await deps.mail("מנוי חודשי: התגית לא ירדה במניצ'ט", `<p>המנוי הסתיים והתגית "${esc(SUB_TAG_NAME)}" לא ירדה אצל: ${esc(out.failed.join(", "))}. ננסה שוב מחר.</p>`); } catch (e) {}
+    try { await deps.mail("מנוי: התגית לא ירדה במניצ'ט", `<p>המנוי הסתיים ותגית המנוי לא ירדה אצל: ${esc(out.failed.join(", "))}. ננסה שוב מחר.</p>`); } catch (e) {}
   }
   return out;
 }
@@ -299,12 +310,116 @@ export async function cancelSub({ email, by }, deps, nowIso) {
   }
   if (DATE_RE.test(String(j.paidUntil || "")) && j.paidUntil > (rec.paidUntil || "")) rec.paidUntil = j.paidUntil;
   rec.at = nowIso;
+  // התגית לוואטסאפ: פעם אחת לכל ביטול. ביטול שהגיע קודם מקארדקום כבר שלח.
+  const tellHer = !rec.cancelTagged;
   try { await deps.cmd(["HSET", SUB_HASH, em, JSON.stringify(rec)]); }
   catch (e) {
     // ההוראה בקארדקום כבר נעצרה. **המסך אומר את זה**, ולא מציג ביטול שנכשל.
     return { status: 200, json: { ok: true, already: !!j.already, paidUntil: rec.paidUntil, saved: false } };
   }
   try { await deps.log(em, { field: "sub_cancel", to: rec.paidUntil }); } catch (e) {}
+  if (tellHer) await tellCancel(em, rec, "cancel", deps, nowIso);
   try { await deps.bump(); } catch (e) {}
   return { status: 200, json: { ok: true, already: !!j.already, paidUntil: rec.paidUntil, cancelledAt: rec.cancelledAt, saved: true } };
+}
+
+// ===== התגית לוואטסאפ, בביטול ובחיוב שנכשל. v8.96 =====
+//
+// deps.notify(phone, kind, untilIl) מחזיר "ok" | "not_found" | "failed" | "off". **קודם
+// השדה עם התאריך, אחר כך התגית**, כדי שההודעה במניצ'ט תקרא את התאריך הנכון. **תקלה לעולם
+// אינה משנה את הביטול עצמו**: רון מקבל מייל, ואפשר לשלוח לה ביד מהכרטיס.
+async function tellCancel(email, rec, kind, deps, nowIso) {
+  let t = "failed";
+  try { t = await deps.notify(rec.phone, kind, ilDate(rec.paidUntil)); } catch (e) {}
+  if (t === "ok") {
+    if (kind === "cancel") rec.cancelTagged = true;
+    rec.at = nowIso;
+    try { await deps.cmd(["HSET", SUB_HASH, email, JSON.stringify(rec)]); } catch (e) {}
+    return t;
+  }
+  if (t === "off") return t;
+  const what = kind === "cancel" ? SUB_CANCEL_TAG : SUB_DECLINE_TAG;
+  const why = t === "not_found" ? "לא נמצאה במניצ'ט לפי הטלפון " + (rec.phone || "(אין)") : "מניצ'ט לא ענה";
+  try { await deps.mail(`מנוי: התגית "${what}" לא נוספה`, `<p>${esc(email)}: ${esc(why)}, ולכן היא לא קיבלה את ההודעה בוואטסאפ. אפשר לשלוח לה ביד מהכרטיס במסך הניהול.</p>`); } catch (e) {}
+  return t;
+}
+
+// ===== ביטול בקארדקום וחיוב שנכשל, מדף התשלום. v8.96 =====
+//
+// דף התשלום שולח לאותה כתובת של החיוב:
+//   { event: "cancelled", reason: "cardcom", email, phone, recurringId, paidUntil }
+//   { event: "declined", status, email, phone, recurringId, paidUntil }
+// **שום דבר כאן אינו מקצר את הגישה.** היא פתוחה עד `paidUntil`, והסריקה הלילית סוגרת.
+// **ביטול מהכפתור במסך הניהול כבר נרשם**, ולכן "cancelled" שמגיע אחריו אינו שולח שוב.
+// חיוב שנכשל שולח הודעה אחת לכל תקופה: קארדקום יכולה לנסות שוב כמה פעמים.
+export function parseEvent(body) {
+  let b = body;
+  if (typeof b === "string") { try { b = JSON.parse(b); } catch (e) { b = null; } }
+  if (!b || typeof b !== "object") return { error: "bad_body" };
+  if (b.event !== "cancelled" && b.event !== "declined") return { error: "bad_event" };
+  const email = low(b.email);
+  const phone = normPhone(b.phone);
+  const recurringId = String(b.recurringId == null ? "" : b.recurringId).slice(0, 40);
+  if (!EMAIL_RE.test(email) && !phone && !recurringId) return { error: "no_id" };
+  const paidUntil = String(b.paidUntil || "").trim();
+  return { e: { kind: b.event, email, phone, recurringId, paidUntil: DATE_RE.test(paidUntil) ? paidUntil : "", status: String(b.status || b.reason || "").slice(0, 60) } };
+}
+
+export function findSub(flat, e, emailOld) {
+  const recs = Object.keys(flat).map((em) => ({ em, rec: parseRec(flat[em]) })).filter((x) => x.rec);
+  if (e.recurringId) { const h = recs.filter((x) => String(x.rec.recurringId || "") === e.recurringId); if (h.length === 1) return h[0]; }
+  if (e.email) {
+    const inForce = low((emailOld && emailOld[e.email]) || e.email);
+    const h = recs.find((x) => x.em === inForce) || recs.find((x) => low(x.rec.payEmail) === e.email);
+    if (h) return h;
+  }
+  if (e.phone) { const h = recs.filter((x) => normPhone(x.rec.phone) === e.phone); if (h.length === 1) return h[0]; }
+  return null;
+}
+
+export async function handleEvent(body, deps, nowIso, today) {
+  const p = parseEvent(body);
+  if (p.error) return { status: 400, json: { ok: false, error: p.error } };
+  const e = p.e;
+  const day = today || String(nowIso).slice(0, 10);
+  let flat = {};
+  let emailOld = {};
+  try {
+    const raw = await deps.cmd(["HGETALL", SUB_HASH]);
+    if (Array.isArray(raw)) { for (let i = 0; i < raw.length; i += 2) flat[raw[i]] = raw[i + 1]; }
+    else if (raw && typeof raw === "object") flat = raw;
+    emailOld = (deps.loadEmailOld ? await deps.loadEmailOld() : {}) || {};
+  } catch (err) { return { status: 503, json: { ok: false, error: "store_failed" } }; }
+  const hit = findSub(flat, e, emailOld);
+  if (!hit) {
+    try { await deps.mail("מנוי: דיווח על " + (e.kind === "cancelled" ? "ביטול" : "חיוב שנכשל") + " של מי שאינה אצלנו", `<p>${esc(e.email || "(בלי מייל)")} · ${esc(e.phone || "בלי טלפון")} · הוראה ${esc(e.recurringId || "(אין)")}. לא נמצא אצלנו מנוי, ולכן לא נעשה דבר.</p>`); } catch (err) {}
+    return { status: 200, json: { ok: true, found: false } };
+  }
+  const { em, rec } = hit;
+  // בחבילת חצי שנה אין הוראת קבע, ואין מה לבטל או לחייב.
+  if (recPlan(rec) === "half") return { status: 200, json: { ok: true, ignored: "half" } };
+  if (e.paidUntil && e.paidUntil > (rec.paidUntil || "")) rec.paidUntil = e.paidUntil;
+  const open = subOpen(rec, day);
+  let tell = false;
+  if (e.kind === "cancelled") {
+    if (rec.cancelledAt) return { status: 200, json: { ok: true, dup: true, email: em } };
+    rec.cancelledAt = day;
+    rec.cancelledBy = "קארדקום";
+    tell = open && !rec.cancelTagged;
+  } else {
+    rec.declinedAt = day;
+    rec.declinedStatus = e.status;
+    // הודעה אחת לכל תקופה, ולא למי שכבר ביטלה.
+    tell = open && !rec.cancelledAt && rec.declinedFor !== rec.paidUntil;
+    if (tell) rec.declinedFor = rec.paidUntil;
+  }
+  rec.at = nowIso;
+  try { await deps.cmd(["HSET", SUB_HASH, em, JSON.stringify(rec)]); }
+  catch (err) { return { status: 503, json: { ok: false, error: "store_failed" } }; }
+  if (rec.matched !== "none") {
+    try { await deps.log(em, e.kind === "cancelled" ? { field: "sub_cancel", to: rec.paidUntil, src: "cardcom" } : { field: "sub_decline", to: rec.paidUntil }); } catch (err) {}
+    if (tell) await tellCancel(em, rec, e.kind === "cancelled" ? "cancel" : "decline", deps, nowIso);
+    try { await deps.bump(); } catch (err) {}
+  }
+  return { status: 200, json: { ok: true, email: em, paidUntil: rec.paidUntil, told: tell } };
 }

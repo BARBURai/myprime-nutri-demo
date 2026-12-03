@@ -45,7 +45,7 @@ async function histBuy(body, product, rp) {
 import { giftEvent, giftRetry, GIFT_TAG, GIFT_DATE_FIELD } from "./_gift.js";
 import { addDaysYmd } from "./_product.js";
 import { addMonthsYmd } from "./_product.js";
-import { SUB_HASH, SUB_TAG_ID, SUB_PHOTO_LIMIT, secretOk as subSecretOk, handleCharge as subCharge, sweep as subSweep, cancelSub, payRecurringUrl, parseRec as parseSubRec, subStatus, subPhotoKey, recPlan } from "./_sub.js";
+import { SUB_HASH, SUB_PLAN_TAG_IDS, SUB_CANCEL_TAG, SUB_DECLINE_TAG, SUB_UNTIL_FIELD, handleEvent as subEvent, SUB_PHOTO_LIMIT, secretOk as subSecretOk, handleCharge as subCharge, sweep as subSweep, cancelSub, payRecurringUrl, parseRec as parseSubRec, subStatus, subPhotoKey, recPlan } from "./_sub.js";
 import { fetchPayments } from "./_payments.js";
 import { loadTargets, summary as announceSummary, sendAll as announceSend, announceLock, ANNOUNCE_TAG, ANNOUNCE_LOG, isQuietDay as announceQuiet } from "./_announce.js";
 import { cleanEmail } from "./_email.js";
@@ -141,7 +141,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "8.95";
+const ADMIN_VERSION = "8.96";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -597,9 +597,32 @@ function subDeps(RU, RT, by) {
       let sub;
       try { sub = await mcFind(phone); } catch (e) { return "failed"; }
       if (!sub) return "not_found";
+      // v8.96: אצלנו רק מורידים, ואת תגיות שני המסלולים, כי מי שעברה ממסלול למסלול
+      // קיבלה בדף התשלום את שתיהן. **הוספה נעשית בדף התשלום בלבד.**
+      if (on) return "off";
       try {
-        const r = await mc(on ? "/fb/subscriber/addTag" : "/fb/subscriber/removeTag", { subscriber_id: sub.id, tag_id: SUB_TAG_ID });
-        return r.ok ? "ok" : "failed";
+        let ok = true;
+        for (const id of SUB_PLAN_TAG_IDS) {
+          const r = await mc("/fb/subscriber/removeTag", { subscriber_id: sub.id, tag_id: id });
+          if (!r.ok) ok = false;
+        }
+        return ok ? "ok" : "failed";
+      } catch (e) { return "failed"; }
+    },
+    // ביטול או חיוב שנכשל, v8.96: התאריך לשדה, ואז התגית יורדת ונוספת מחדש, כדי
+    // שהאוטומציה של רון במניצ'ט תירה גם אצל מי שכבר קיבלה אותה פעם.
+    notify: async (phone, kind, untilIl) => {
+      if (!process.env.MANYCHAT_TOKEN) return "off";
+      let sub;
+      try { sub = await mcFind(phone); } catch (e) { return "failed"; }
+      if (!sub) return "not_found";
+      const tag_name = kind === "cancel" ? SUB_CANCEL_TAG : SUB_DECLINE_TAG;
+      try {
+        const f = await mc("/fb/subscriber/setCustomFieldByName", { subscriber_id: sub.id, field_name: SUB_UNTIL_FIELD, field_value: untilIl });
+        if (!f.ok) return "failed";
+        await mc("/fb/subscriber/removeTagByName", { subscriber_id: sub.id, tag_name });
+        const a = await mc("/fb/subscriber/addTagByName", { subscriber_id: sub.id, tag_name });
+        return a.ok ? "ok" : "failed";
       } catch (e) { return "failed"; }
     },
     mail: (subject, html) => sendReport(subject, html),
@@ -763,7 +786,13 @@ export default async function handler(req, res) {
     if (!subSecretOk(req, process.env)) return res.status(401).json({ ok: false, error: "unauthorized" });
     if (!RU || !RT) return res.status(503).json({ ok: false, error: "no_store" });
     try {
-      const out = await subCharge(req.body, subDeps(RU, RT, "דף התשלום"), new Date().toISOString());
+      // v8.96: ביטול בקארדקום וחיוב שנכשל מגיעים לאותה כתובת, באירוע אחר.
+      let ev = req.body;
+      if (typeof ev === "string") { try { ev = JSON.parse(ev); } catch (e) { ev = null; } }
+      const kind = ev && ev.event;
+      const out = (kind === "cancelled" || kind === "declined")
+        ? await subEvent(ev, subDeps(RU, RT, "דף התשלום"), new Date().toISOString(), israelDay(0))
+        : await subCharge(req.body, subDeps(RU, RT, "דף התשלום"), new Date().toISOString());
       return res.status(out.status).json(out.json);
     } catch (e) { return res.status(500).json({ ok: false, error: "store_failed" }); }
   }
@@ -2155,6 +2184,7 @@ JSON בלבד, בלי שום טקסט אחר:
       sub: subRec ? {
         status: subStatus(subRec, today), plan: recPlan(subRec), paidUntil: subRec.paidUntil || "", lastCharge: subRec.lastCharge || "",
         firstCharge: subRec.firstCharge || "", count: Number(subRec.count) || 0, cancelledAt: subRec.cancelledAt || "",
+        declinedAt: subRec.declinedAt || "",
         cancelledBy: subRec.cancelledBy || "", payEmail: subRec.payEmail || "", matched: subRec.matched || "",
         photoKey: subPhotoKey(pendingBySheetEmail[w.email] || w.email, subRec),
       } : null,
