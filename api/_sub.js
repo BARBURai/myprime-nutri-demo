@@ -161,7 +161,7 @@ export function applyCharge(prev, c, nowIso) {
   // וחיוב שמגיע אחרי ביטול הוא הרשמה מחדש, כי הוראה שבוטלה אינה גובה יותר.
   if (rec.cancelledAt && c.chargedAt > rec.cancelledAt) { delete rec.cancelledAt; delete rec.cancelledBy; delete rec.cancelTagged; }
   // וחיוב שעבר אחרי חיוב שנכשל: הכרטיס עבר, ואין יותר מה להציג.
-  if (rec.declinedAt && c.chargedAt >= rec.declinedAt) { delete rec.declinedAt; delete rec.declinedFor; delete rec.declinedStatus; }
+  if (rec.declinedAt && c.chargedAt >= rec.declinedAt) { delete rec.declinedAt; delete rec.declinedStatus; delete rec.declineTold; }
   rec.at = nowIso;
   return { rec, dup: false };
 }
@@ -268,6 +268,12 @@ export async function sweep(deps, today, nowIso) {
     if (subOpen(rec, today)) continue;
     let changed = false;
     if (!rec.endedAt) { rec.endedAt = today; changed = true; out.ended.push(em); }
+    // v8.96, החלטת רון: על חיוב שנכשל היא מקבלת הודעה רק ביום שהגישה נסגרת, כלומר אחרי
+    // 15 ימי החסד ובלי שהחיוב הצליח בינתיים. לא למי שביטלה, ופעם אחת בלבד. תקלה: ננסה מחר.
+    if (rec.declinedAt && !rec.cancelledAt && !rec.declineTold && recPlan(rec) !== "half" && rec.matched !== "none") {
+      const t = await tellCancel(em, rec, "decline", deps, nowIso);
+      if (t === "ok" || t === "not_found") { rec.declineTold = true; changed = true; }
+    }
     if (rec.tagged) {
       let t = "failed";
       try { t = await deps.tag(rec.phone, false); } catch (e) {}
@@ -345,6 +351,7 @@ async function tellCancel(email, rec, kind, deps, nowIso) {
 }
 
 // ===== ביטול בקארדקום וחיוב שנכשל, מדף התשלום. v8.96 =====
+// חיוב שנכשל: נרשם בלבד. ההודעה אליה יוצאת מ-sweep, ביום שהגישה נסגרת.
 //
 // דף התשלום שולח לאותה כתובת של החיוב:
 //   { event: "cancelled", reason: "cardcom", email, phone, recurringId, paidUntil }
@@ -407,11 +414,10 @@ export async function handleEvent(body, deps, nowIso, today) {
     rec.cancelledBy = "קארדקום";
     tell = open && !rec.cancelTagged;
   } else {
-    rec.declinedAt = day;
+    // **ביום החיוב שנכשל לא שולחים לה דבר**, החלטת רון: רוב החיובים מסתדרים בתוך 15 ימי
+    // החסד. ההודעה יוצאת בסריקה הלילית, ביום שהגישה נסגרת. כאן רק נרשם, לכרטיס במסך.
+    if (!rec.declinedAt) rec.declinedAt = day;
     rec.declinedStatus = e.status;
-    // הודעה אחת לכל תקופה, ולא למי שכבר ביטלה.
-    tell = open && !rec.cancelledAt && rec.declinedFor !== rec.paidUntil;
-    if (tell) rec.declinedFor = rec.paidUntil;
   }
   rec.at = nowIso;
   try { await deps.cmd(["HSET", SUB_HASH, em, JSON.stringify(rec)]); }
