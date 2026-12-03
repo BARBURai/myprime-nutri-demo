@@ -768,7 +768,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-const VERSION = "8.94";
+const VERSION = "8.95";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
@@ -5257,8 +5257,7 @@ function ContOffer({ variant, name, end, stats, pay, onClose, onLater, onPaid })
         </>)}
         {variant === "ended" && (<>
           <div style={h1}>{pre}הגישה שלך לאפליקציה הסתיימה ב-{contDdMm(end)}<span style={{ color: P.purple, display: "block", fontSize: 25, marginTop: 6 }}>רוצה להמשיך ליהנות מכל התכנים והאפליקציה? 💜</span></div>
-          {recap}
-          <p style={para}>כל מה שבנית כאן מחכה לך: היומן, המדליות וההרגלים שרכשת. ואני מזכירה לך שהחלק החשוב הוא <span style={hl}>להתמיד בתרגול, כדי להמשיך ולראות תוצאות.</span></p>
+          <p style={{ ...para, marginTop: 14 }}>כל מה שבנית כאן מחכה לך: היומן, המדליות וההרגלים שרכשת. ואני מזכירה לך שהחלק החשוב הוא <span style={hl}>להתמיד בתרגול, כדי להמשיך ולראות תוצאות.</span></p>
           <p style={para}>בשביל זה יצרתי מסלולי המשך שמיועדים רק לבוגרות התוכנית:</p>
         </>)}
         <div style={{ background: "#fff", borderRadius: 16, padding: "12px 16px", margin: "8px 0 18px", border: `1px solid ${P.line}` }}>

@@ -267,8 +267,11 @@ const CHECKS = [
       }
       // 5. אחרי הסוף: ההצעה במקום "הגישה הסתיימה", עם "כבר שילמתי". ובלי cont, הנוסח הישן.
       for (const withCont of [true, false]) {
-        const { context, page } = await openApp(browser, device, { day: 80, accessExtra: { allowed: false, reason: "expired", ...(withCont ? { cont: { track: "smart", end: endIn(-3) } } : {}) } });
+        // v8.95: מסך הסיום בלי שורת ההישגים, גם למי שיש לה הרבה.
+        const checkins = {}; for (let i = 0; i < 20; i++) checkins[endIn(-i - 6)] = { _done: true, strength: true };
+        const { context, page } = await openApp(browser, device, { day: 80, seed: { checkins }, accessExtra: { allowed: false, reason: "expired", ...(withCont ? { cont: { track: "smart", end: endIn(-3) } } : {}) } });
         const l = await look(page);
+        if (withCont && (await page.locator('[data-cont="stats"]').count())) bad.push("מסך הסיום מציג את שורת ההישגים");
         const old = await page.locator("text=תקופת השימוש באפליקציה הסתיימה").count();
         if (withCont && (l.ended !== 1 || old || !(await page.locator("text=כבר שילמתי, להיכנס").count()))) bad.push(`אחרי הסוף: ${JSON.stringify(l)} old=${old}`);
         if (!withCont && (l.ended || !old)) bad.push(`אחרי הסוף בלי cont: ended=${l.ended} old=${old}`);
