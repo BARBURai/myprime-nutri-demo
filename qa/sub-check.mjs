@@ -11,7 +11,7 @@
 // את הצד הזה, כי מנוי שנפתח תמיד נראה בדיוק כמו מנוי שאינו קיים אף פעם.
 
 import { decideAccess } from "../api/_product.js";
-import { normPhone, parseCharge, applyCharge, subOpen, subStatus, resolveWoman, handleCharge, sweep, cancelSub, secretOk, SUB_HASH, subPhotoKey, payRecurringUrl, PAY_RECURRING_PROD, PAY_RECURRING_DEV, planOf, recPlan, planLabel, handleEvent, parseEvent, ilDate, addMonthIso, clampCancelled } from "../api/_sub.js";
+import { normPhone, parseCharge, applyCharge, subOpen, subStatus, resolveWoman, handleCharge, sweep, cancelSub, secretOk, SUB_HASH, subPhotoKey, payRecurringUrl, PAY_RECURRING_PROD, PAY_RECURRING_DEV, planOf, recPlan, planLabel, handleEvent, parseEvent, ilDate, addMonthIso, clampCancelled, selfCancel } from "../api/_sub.js";
 import { auditPush } from "../api/_pushaudit.js";
 
 let pass = 0, fail = 0;
@@ -515,6 +515,41 @@ check("נרשמה מחדש אחרי ביטול: תאריך חדש, והסימו�
   check("לא נוגע: חבילת חצי שנה, רשומה בלי תאריך חיוב, ומי שלא ביטלה", h.paidUntil === "2027-01-18" && o.paidUntil === "2027-01-18" && n.paidUntil === "2027-01-18"); }
 { const x = { ...G, paidUntil: "2026-12-20", cancelledAt: "2027-01-10" }; clampCancelled(x, "2027-01-10");
   check("גישה שכבר נגמרה אינה נפתחת מחדש", x.paidUntil === "2026-12-20"); }
+
+// ===== v8.99: הפסקה מהאפליקציה, ויומן מלא =====
+console.log("\nv8.99: הפסקת המנוי מהאפליקציה, ויומן עם מי ואיך\n");
+const fullLog = (dd) => { dd.st.full = []; dd.log = async (em, e) => { dd.st.full.push([em, e]); }; return dd; };
+const mk99 = (opt = {}) => { const dd = fullLog(fakeDeps({ pay: { status: 200, json: { ok: true, paidUntil: "2027-01-18", cancelledAt: "2026-12-10" } }, ...opt })); dd.st.hash[SUB_HASH] = { "reg@x.com": mkSub(G) }; dd.deviceOk = async (em, dev) => em === "reg@x.com" && dev === "dev-1"; return dd; };
+let e11 = mk99();
+r = await selfCancel({ email: "Reg@X.com", device: "dev-2", attempt: 1 }, e11, NOW, "2026-12-10");
+check("מכשיר שלא נכנס עם המייל שלה: 403, ושום דבר לא בוטל", r.status === 403 && !e11.st.paid && !JSON.parse(e11.st.hash[SUB_HASH]["reg@x.com"]).cancelledAt);
+check("בלי מכשיר בכלל: 400", (await selfCancel({ email: "reg@x.com", device: "" }, e11, NOW)).status === 400);
+r = await selfCancel({ email: "Reg@X.com", device: "dev-1", attempt: 1 }, e11, NOW, "2026-12-10");
+let rec11 = JSON.parse(e11.st.hash[SUB_HASH]["reg@x.com"]);
+check("מהמכשיר שלה: בוטל, פתוחה עד יום החיוב הבא", r.status === 200 && rec11.paidUntil === "2027-01-03" && rec11.cancelSrc === "app" && rec11.cancelledBy === "היא עצמה");
+check("אותו ביטול של המסך: דף התשלום נקרא, וההודעה לוואטסאפ יצאה", e11.st.paid && e11.st.paid.action === "cancel" && e11.st.notes.length === 1);
+const L11 = e11.st.full.map((x) => x[1]);
+check("ביומן: 'היא עצמה', מהאפליקציה, ועד מתי", L11.some((e) => e.field === "sub_cancel" && e.src === "app" && e.by === "היא עצמה" && e.to === "2027-01-03"));
+check("וביומן: ההודעה בוואטסאפ נשלחה, מאת 'מערכת'", L11.some((e) => e.field === "sub_tell" && e.kind === "cancel" && e.res === "ok" && e.by === "מערכת"));
+let e12 = mk99({ notify: "not_found" });
+await cancelSub({ email: "reg@x.com", by: "טלי", src: "admin" }, e12, NOW, "2026-12-10");
+check("ביטול מהמסך: מקור 'admin', והשם של הפקידה", JSON.parse(e12.st.hash[SUB_HASH]["reg@x.com"]).cancelSrc === "admin" && e12.st.full.some((x) => x[1].field === "sub_cancel" && x[1].src === "admin" && !x[1].by));
+check("הודעה שלא יצאה נרשמת עם הסיבה", e12.st.full.some((x) => x[1].field === "sub_tell" && x[1].res === "not_found"));
+let e13 = mk99({ payThrow: true });
+r = await selfCancel({ email: "reg@x.com", device: "dev-1", attempt: 1 }, e13, NOW, "2026-12-10");
+check("ניסיון ראשון שנכשל: 502, ושורה ביומן, ובלי מייל לרון", r.status === 502 && e13.st.full.some((x) => x[1].field === "sub_selffail" && x[1].by === "היא עצמה") && e13.st.mails.length === 0);
+check("ושום דבר לא בוטל", !JSON.parse(e13.st.hash[SUB_HASH]["reg@x.com"]).cancelledAt);
+r = await selfCancel({ email: "reg@x.com", device: "dev-1", attempt: 2 }, e13, NOW, "2026-12-10");
+check("ניסיון שני שנכשל: מייל לרון", r.status === 502 && e13.st.mails.length === 1 && /נכשלה פעמיים/.test(e13.st.mails[0]));
+let e14 = mk99(); e14.st.hash[SUB_HASH] = { "reg@x.com": mkSub({ ...G, plan: "half" }) };
+r = await selfCancel({ email: "reg@x.com", device: "dev-1", attempt: 1 }, e14, NOW, "2026-12-10");
+check("חבילת חצי שנה אינה מתבטלת מהאפליקציה", r.status === 409 && !e14.st.paid);
+let e15 = mk99(); e15.st.hash[SUB_HASH] = { "reg@x.com": mkSub({ ...G, cancelledAt: "2026-12-05", cancelTagged: true }) };
+await handleEvent({ event: "cancelled", email: "reg@x.com", recurringId: "777" }, e15, NOW, "2026-12-10");
+check("ביטול בקארדקום של מי שכבר בוטלה: לא נרשם פעמיים", !e15.st.full.length);
+let e16 = fullLog(fakeDeps());
+await handleCharge({ ...GOOD, email: "reg@x.com" }, e16, NOW);
+check("חיוב ראשון ביומן: עם החיוב הבא", e16.st.full.some((x) => x[1].field === "sub" && Number(x[1].n) === 1 && x[1].next === "2026-11-12"));
 
 console.log(`\n${pass} עברו, ${fail} נכשלו\n`);
 process.exit(fail ? 1 : 0);

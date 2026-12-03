@@ -1880,7 +1880,7 @@ function render(){
       : 'הסתיים ב-'+il(w.until||st.end360);
     // קונת הקורס לבדו אינה ב-360 בכלל, ולכן אין לה שורה של תוכנית.
     var lines = (!w.start && st.product === "glow") ? [] : [[prog, v360]];
-    if (st.subOn && w.sub) lines.push([w.sub.plan === "half" ? 'חבילת חצי שנה' : 'מנוי חודשי', 'פעיל עד '+il(w.sub.paidUntil)]);
+    if (w.sub && w.sub.status) lines.push([w.sub.plan === "half" ? 'חבילת חצי שנה' : 'מנוי חודשי', subStateText(w.sub)]);
     // חברה מביאה חברה, v8.39. נוסח שרון אישר. "דרך" מציג את השם של מי שהזמינה, או את המייל שלה.
     if (w.ref && w.ref.friends) lines.push(['חברה מביאה חברה', 'הזמינה '+(w.ref.friends === 1 ? 'חברה אחת' : w.ref.friends+' חברות')+' · +'+Math.min(3, w.ref.friends)+(Math.min(3, w.ref.friends) === 1 ? ' חודש' : ' חודשים')]);
     if (w.ref && w.ref.from) {
@@ -1982,6 +1982,18 @@ function render(){
 
   // שני מסלולי ההמשך, v8.88. רשומה ישנה בלי `plan` היא חודשית.
   function subLabel(s){ return s && s.plan === "half" ? 'חבילת חצי שנה' : 'מנוי חודשי'; }
+  // הסטטוס בראש הכרטיס, לפי הטבלה שרון אישר. v8.99.
+  function subStateText(w){
+    var s = w;
+    if (s.status === "ended") return 'הסתיים ב-'+il(s.endedAt || s.paidUntil);
+    if (s.plan === "half") return 'פעילה עד '+il(s.paidUntil);
+    if (s.status === "cancelled") {
+      var how = s.cancelSrc === "app" ? 'מהאפליקציה' : s.cancelSrc === "cardcom" || s.cancelledBy === "קארדקום" ? 'בקארדקום' : 'מהמסך'+(s.cancelledBy ? ', '+s.cancelledBy : '');
+      return 'בוטל ב-'+il(s.cancelledAt)+' '+how+' · פתוח עד '+il(s.paidUntil);
+    }
+    if (s.declinedAt) return 'חיוב נכשל ב-'+il(s.declinedAt)+' · פתוח עד '+il(s.paidUntil);
+    return 'פעיל'+(s.nextCharge ? ' · החיוב הבא ב-'+il(s.nextCharge) : '');
+  }
   function subBox(w){
     var s = w.sub;
     if(!s) return '';
@@ -2094,10 +2106,13 @@ function render(){
       if(L.field === "freeze") return pre + freezeLogText(L);
       if(L.field === "freezeEnd") return pre + freezeEndText(L);
       if(L.field === "email") return pre + 'שינתה לה את כתובת המייל מ-'+esc(L.from)+' ל-'+esc(L.to);
+      if(L.field === "sub" && L.plan !== "half" && L.next) return pre + (Number(L.n) === 1 ? 'קנתה מנוי חודשי' : 'חיוב חודשי מספר '+esc(L.n)+' עבר')+' · החיוב הבא ב-'+esc(il(L.next));
       if(L.field === "sub") return pre + (L.plan === "half" ? 'קנתה חבילת חצי שנה' : 'חיוב במנוי החודשי'+(L.n?' מספר '+esc(L.n):''))+' · גישה עד '+esc(il(L.to));
-      if(L.field === "sub_cancel") return pre + (L.src === "cardcom" ? 'המנוי החודשי בוטל בקארדקום' : 'ביטלה את המנוי החודשי')+' · גישה עד '+esc(il(L.to));
+      if(L.field === "sub_cancel") return pre + (L.src === "cardcom" ? 'המנוי בוטל בקארדקום' : L.src === "app" ? 'ביטלה את המנוי מהאפליקציה' : 'ביטלה את המנוי מהמסך')+' · פתוח עד '+esc(il(L.to));
+      if(L.field === "sub_tell") { var wt = L.kind === "decline" ? 'הודעת חיוב שנכשל' : 'הודעת ביטול'; return pre + (L.res === "ok" ? 'נשלחה אליה '+wt+' בוואטסאפ' : (L.kind === "decline" ? 'הודעת החיוב שנכשל' : 'הודעת הביטול')+' בוואטסאפ לא נשלחה: '+(L.res === "not_found" ? 'לא נמצאה במניצ\'ט' : 'מניצ\'ט לא ענה')); }
+      if(L.field === "sub_selffail") return pre + 'ניסיון ביטול מהאפליקציה נכשל';
       if(L.field === "sub_decline") return pre + 'חיוב במנוי החודשי נכשל · גישה עד '+esc(il(L.to));
-      if(L.field === "sub_end") return pre + (L.plan === "half" ? 'חבילת חצי שנה הסתיימה' : 'המנוי החודשי הסתיים');
+      if(L.field === "sub_end") return pre + (L.plan === "half" ? 'חבילת חצי שנה הסתיימה' : 'המנוי הסתיים')+(L.untagged ? ' · תגית המנוי הוסרה במניצ\'ט' : '');
       if(L.field === "bf26") return pre + 'מבצע בלאק נובמבר · +3 חודשים';
       if(L.field === "refby") return pre + 'שייכה אותה לחברה שהזמינה אותה, '+esc(L.to);
       if(L.field === "reffriend") return pre + 'שייכה אליה חברה שהגיעה דרכה, '+esc(L.to);

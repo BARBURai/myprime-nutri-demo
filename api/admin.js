@@ -45,7 +45,7 @@ async function histBuy(body, product, rp) {
 import { giftEvent, giftRetry, GIFT_TAG, GIFT_DATE_FIELD } from "./_gift.js";
 import { addDaysYmd } from "./_product.js";
 import { addMonthsYmd } from "./_product.js";
-import { SUB_HASH, SUB_PLAN_TAG_IDS, SUB_CANCEL_TAG, SUB_DECLINE_TAG, SUB_UNTIL_FIELD, handleEvent as subEvent, SUB_PHOTO_LIMIT, secretOk as subSecretOk, handleCharge as subCharge, sweep as subSweep, cancelSub, payRecurringUrl, parseRec as parseSubRec, subStatus, subPhotoKey, recPlan } from "./_sub.js";
+import { SUB_HASH, SUB_PLAN_TAG_IDS, SUB_CANCEL_TAG, SUB_DECLINE_TAG, SUB_UNTIL_FIELD, handleEvent as subEvent, SUB_PHOTO_LIMIT, secretOk as subSecretOk, handleCharge as subCharge, sweep as subSweep, cancelSub, selfCancel, addMonthIso as subAddMonth, payRecurringUrl, parseRec as parseSubRec, subStatus, subPhotoKey, recPlan } from "./_sub.js";
 import { fetchPayments } from "./_payments.js";
 import { loadTargets, summary as announceSummary, sendAll as announceSend, announceLock, ANNOUNCE_TAG, ANNOUNCE_LOG, isQuietDay as announceQuiet } from "./_announce.js";
 import { cleanEmail } from "./_email.js";
@@ -141,7 +141,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "8.98";
+const ADMIN_VERSION = "8.99";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -796,6 +796,25 @@ export default async function handler(req, res) {
       return res.status(out.status).json(out.json);
     } catch (e) { return res.status(500).json({ ok: false, error: "store_failed" }); }
   }
+  // **הפסקת המנוי מתוך האפליקציה. v8.99.** פתוח בלי מפתח, כי האפליקציה היא ששולחת, ולכן
+  // **מותר רק ממכשיר שרשום תחת המייל שלה** (`devices:<email>`, שהשער כותב בכל כניסה).
+  // גוף: { email, device, attempt }. ראה `selfCancel` ב-`api/_sub.js`.
+  if (req.query.subself !== undefined) {
+    if (req.method !== "POST") return res.status(405).json({ ok: false });
+    if (!RU || !RT) return res.status(503).json({ ok: false, error: "no_store" });
+    let b = req.body;
+    if (typeof b === "string") { try { b = JSON.parse(b); } catch (e) { b = {}; } }
+    b = b || {};
+    const deps = subDeps(RU, RT, "היא עצמה");
+    deps.deviceOk = async (email, device) => {
+      const sc = await redisPost(RU, RT, ["ZSCORE", `devices:${email}`, device]);
+      return sc !== null && sc !== undefined && sc !== "";
+    };
+    try {
+      const out = await selfCancel({ email: b.email, device: b.device, attempt: b.attempt }, deps, new Date().toISOString(), israelDay(0));
+      return res.status(out.status).json(out.json);
+    } catch (e) { return res.status(500).json({ ok: false, error: "store_failed" }); }
+  }
   // **חברה מביאה חברה. v8.39.** ראה `api/_ref.js`. מפתח משלו, `APP_REF_KEY` בכותרת `x-ref-key`.
   // **בלי המשתנה הכתובת סגורה.** דף התשלום שולח לכאן אחרי תשלום מוצלח, עם הקוד מהקישור.
   if (req.query.refcharge !== undefined) {
@@ -1047,7 +1066,7 @@ export default async function handler(req, res) {
     if (typeof body === "string") { try { body = JSON.parse(body); } catch (e) { body = {}; } }
     if (!RU || !RT) return res.status(500).json({ ok: false, error: "no_store" });
     const by = me.owner ? (String((body && body.by) || "").trim().slice(0, 40) || "מנהל") : me.name;
-    const out = await cancelSub({ email: String((body && body.subCancel) || ""), by }, subDeps(RU, RT, by), new Date().toISOString(), israelDay(0));
+    const out = await cancelSub({ email: String((body && body.subCancel) || ""), by, src: "admin" }, subDeps(RU, RT, by), new Date().toISOString(), israelDay(0));
     return res.status(out.status).json(out.json);
   }
 
@@ -2184,7 +2203,8 @@ JSON בלבד, בלי שום טקסט אחר:
       sub: subRec ? {
         status: subStatus(subRec, today), plan: recPlan(subRec), paidUntil: subRec.paidUntil || "", lastCharge: subRec.lastCharge || "",
         firstCharge: subRec.firstCharge || "", count: Number(subRec.count) || 0, cancelledAt: subRec.cancelledAt || "",
-        declinedAt: subRec.declinedAt || "",
+        declinedAt: subRec.declinedAt || "", cancelSrc: subRec.cancelSrc || "", endedAt: subRec.endedAt || "",
+        nextCharge: recPlan(subRec) === "half" || !/^\d{4}-\d{2}-\d{2}$/.test(String(subRec.lastCharge || "")) ? "" : subAddMonth(subRec.lastCharge),
         cancelledBy: subRec.cancelledBy || "", payEmail: subRec.payEmail || "", matched: subRec.matched || "",
         photoKey: subPhotoKey(pendingBySheetEmail[w.email] || w.email, subRec),
       } : null,

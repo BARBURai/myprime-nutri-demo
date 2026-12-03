@@ -768,7 +768,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-const VERSION = "8.98";
+const VERSION = "8.99";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
@@ -2785,6 +2785,7 @@ function ProfileScreen({ profile, setProfile, targets, curWeight, latestIsBase, 
       </div>
 
       {refInfo && refInfo.code && <RefCard refInfo={refInfo} startDate={profile.startDate} />}
+      <SubCard gateEmail={gateEmail} />
 
       <div style={{ background: C.bg, borderRadius: 14, padding: 14, marginBottom: 8 }}>
         <div onClick={() => setBaseOpen(!baseOpen)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }}>
@@ -6103,6 +6104,82 @@ function RefCard({ refInfo, startDate = "" }) {
   );
 }
 
+// ===== "המנוי שלי" בפרופיל, והפסקת המנוי. v8.99 =====
+//
+// רק למי שיש לה מנוי או חבילה פתוחים, לפי `myprime_sub_info` שהשער כותב בכל כניסה. **בלי מחיר.**
+// הפסקה רק במנוי החודשי, דרך `/api/admin?subself`, שבודק שהמכשיר נכנס עם המייל שלה ועובר באותו
+// ביטול של המסך. **אחרי שני ניסיונות שנכשלו: כפתור וואטסאפ אלינו.** כל הנוסחים אושרו על ידי רון.
+const SUB_WA = "972547304177";
+function readSubInfo() {
+  try { const o = JSON.parse(localStorage.getItem("myprime_sub_info") || "null"); return o && o.until ? o : null; } catch (e) { return null; }
+}
+function SubCard({ gateEmail }) {
+  const [info, setInfo] = useState(readSubInfo);
+  const [ask, setAsk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [fails, setFails] = useState(0);
+  if (!info || TODAY > info.until) return null;
+  const dmy = (y) => { const p = String(y || "").match(/^(\d{4})-(\d{2})-(\d{2})$/); return p ? `${p[3]}.${p[2]}.${p[1]}` : ""; };
+  const half = info.plan === "half";
+  const until = dmy(info.until);
+  // לפני הביטול, הגישה נשארת עד יום החיוב הבא (v8.98). אם אין, עד הסוף שידוע לנו.
+  const endIfStop = dmy(info.next || info.until);
+  const stop = async () => {
+    if (busy) return;
+    setBusy(true);
+    const n = fails + 1;
+    let device = ""; try { device = localStorage.getItem("myprime_device_id") || ""; } catch (e) {}
+    let ok = false, j = null;
+    try {
+      const r = await fetch("/api/admin?subself", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: gateEmail, device, attempt: n }) });
+      try { j = await r.json(); } catch (e) { j = null; }
+      ok = r.ok && j && j.ok === true;
+    } catch (e) { ok = false; }
+    setBusy(false);
+    if (ok) {
+      const next = { ...info, cancelled: TODAY, until: (j && j.paidUntil) || info.until };
+      try { localStorage.setItem("myprime_sub_info", JSON.stringify(next)); localStorage.setItem("myprime_sub_until", next.until); } catch (e) {}
+      setInfo(next); setAsk(false); setFails(0);
+    } else setFails(n);
+  };
+  const waText = `היי, ניסיתי להפסיק את המנוי החודשי מהאפליקציה והביטול לא הצליח.\nהמייל שלי: ${gateEmail || ""}`;
+  const btn = { flex: 1, borderRadius: 12, padding: 11, fontSize: 15, fontWeight: 600, fontFamily: fontStack, cursor: "pointer" };
+  return (
+    <div data-sub-card style={{ background: C.bg, borderRadius: 14, padding: 14, marginBottom: 8 }}>
+      <div style={{ fontSize: 16, fontWeight: 600, color: C.ink }}>{half ? "חבילת חצי שנה" : "המנוי שלי"}</div>
+      <div data-sub-line style={{ fontSize: 14.5, color: C.sub, marginTop: 6, lineHeight: 1.55 }}>
+        {half ? `פעילה עד ${until}. החבילה לא מתחדשת מעצמה.`
+          : info.cancelled ? `המנוי בוטל. הגישה לאפליקציה פתוחה עד ${until}.`
+          : `מנוי חודשי${info.next && info.next >= TODAY ? ` · החיוב הבא ב-${dmy(info.next)}` : ""}`}
+      </div>
+      {!half && !info.cancelled && (
+        <button data-sub-stop onClick={() => { setAsk(true); }} style={{ ...btn, flex: "none", width: "100%", marginTop: 12, background: C.panel, color: C.ink, border: `1px solid ${C.line}` }}>הפסקת המנוי</button>
+      )}
+      {ask && (
+        <div onClick={() => { if (!busy) setAsk(false); }} style={{ position: "fixed", inset: 0, background: "rgba(58,43,48,0.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, zIndex: 60, fontFamily: fontStack, direction: "rtl" }}>
+          <div data-sub-dialog role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} style={{ background: C.panel, borderRadius: 20, padding: "22px 20px", maxWidth: 340, width: "100%", textAlign: "center" }}>
+            <div style={{ fontSize: 19, fontWeight: 700, color: C.ink }}>להפסיק את המנוי?</div>
+            {fails === 0 && <div style={{ fontSize: 15.5, color: C.sub, marginTop: 10, lineHeight: 1.6 }}>לא יהיו חיובים נוספים. הגישה לאפליקציה נשארת פתוחה עד {endIfStop}.</div>}
+            {fails === 1 && <div data-sub-err style={{ fontSize: 15.5, color: C.ink, marginTop: 10, lineHeight: 1.6 }}>הביטול לא הצליח, ושום דבר לא בוטל. אפשר לנסות שוב בעוד רגע.</div>}
+            {fails >= 2 && <div data-sub-err style={{ fontSize: 15.5, color: C.ink, marginTop: 10, lineHeight: 1.6 }}>הביטול לא הצליח, ושום דבר לא בוטל.<br />אפשר לשלוח לנו הודעה, ונבטל עבורך.</div>}
+            {fails >= 2 ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 16 }}>
+                <a data-sub-wa href={`https://wa.me/${SUB_WA}?text=${encodeURIComponent(waText)}`} target="_blank" rel="noopener" style={{ ...btn, textAlign: "center", background: C.brand, color: "#fff", textDecoration: "none" }}>שליחת הודעה בוואטסאפ</a>
+                <button onClick={() => setAsk(false)} style={{ ...btn, background: C.panel, color: C.ink, border: `1px solid ${C.line}` }}>סגירה</button>
+              </div>
+            ) : (
+              <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
+                <button data-sub-yes disabled={busy} onClick={stop} style={{ ...btn, background: C.panel, color: C.ink, border: `1px solid ${C.line}`, opacity: busy ? 0.6 : 1 }}>{busy ? "רגע..." : "כן, להפסיק"}</button>
+                <button data-sub-no disabled={busy} onClick={() => setAsk(false)} style={{ ...btn, background: C.panel, color: C.ink, border: `1px solid ${C.line}` }}>לא, להשאיר</button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TrophyCheer({ week, name, streak, level, days, onClose }) {
   const colors = ["#F4C04A", C.brand, C.amber, C.info, C.macroC];
   const src = trophyForWeek(week, level);
@@ -7744,6 +7821,9 @@ export default function App() {
         try {
           if (d.sub && d.sub.until) localStorage.setItem("myprime_sub_until", String(d.sub.until));
           else localStorage.removeItem("myprime_sub_until");
+          // v8.99: השורה "המנוי שלי" בפרופיל. נכתב מחדש בכל כניסה ונמחק כשאין.
+          if (d.sub && d.sub.until) localStorage.setItem("myprime_sub_info", JSON.stringify({ until: String(d.sub.until), plan: d.sub.plan === "half" ? "half" : "monthly", next: String(d.sub.next || ""), cancelled: String(d.sub.cancelled || "") }));
+          else localStorage.removeItem("myprime_sub_info");
         } catch (e) {}
         // סוף הגישה, שעד אליו צילום הארוחה פתוח. נכתב מחדש בכל כניסה ונמחק כשאין. v8.47.
         try {

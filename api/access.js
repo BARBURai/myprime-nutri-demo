@@ -20,7 +20,7 @@ import { cleanEmail } from "./_email.js";
 import { readBonus, ensureCode, PROMO360_START, PROMO360_MONTHS } from "./_ref.js";
 import { fetchSheetText, findCols, SMART_COLS, accessEnd, canonStart } from "./_sheet.js";
 import { MC_BYEMAIL, MC_DIFFS, mcShadowKey, diffFields, liveRefresh } from "./_mcsync.js";
-import { SUB_HASH, parseRec as parseSubRec, recPlan } from "./_sub.js";
+import { SUB_HASH, parseRec as parseSubRec, recPlan, addMonthIso as subAddMonth } from "./_sub.js";
 // ===== תקרת המתנה ל-Upstash, 3 שניות לפנייה. v7.45 =====
 //
 // **כל פנייה כאן כבר עטופה ב-try/catch שנכשל לצד הפתוח**, ולכן תקלה אינה נועלת אישה.
@@ -648,6 +648,8 @@ export default async function handler(req, res) {
   // החוזרת באפליקציה לעולם אינה מוציאה אישה על תשובה כזאת. ראה v7.74.
   let subUntil = "";
   let subPlan = "";
+  let subNext = "";
+  let subCancelled = "";
   let subRead = true;
   {
     const RUs = process.env.UPSTASH_REDIS_REST_URL, RTs = process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -656,7 +658,12 @@ export default async function handler(req, res) {
         const raw = await redis(RUs, RTs, "HGET", SUB_HASH, email);
         if (raw === undefined) subRead = false;
         const rec = parseSubRec(raw);
-        if (rec && rec.paidUntil) { subUntil = String(rec.paidUntil); subPlan = recPlan(rec); }
+        if (rec && rec.paidUntil) {
+          subUntil = String(rec.paidUntil); subPlan = recPlan(rec);
+          // v8.99: לשורה בפרופיל. החיוב הבא, ואם בוטל.
+          subCancelled = rec.cancelledAt ? String(rec.cancelledAt) : "";
+          if (subPlan !== "half" && !subCancelled && /^\d{4}-\d{2}-\d{2}$/.test(String(rec.lastCharge || ""))) subNext = subAddMonth(rec.lastCharge);
+        }
       } catch (e) { subRead = false; }
     }
   }
@@ -848,5 +855,5 @@ export default async function handler(req, res) {
 
   // `freeze` travels on so the diary can leave the frozen days out of her day strip and
   // label the days before them for what they are. Nothing of hers is deleted.
-  return res.status(200).json({ allowed: true, reason: "ok", configured: true, startDate, phone, glow, glowFull: glowFullNow, glowSoon: decision.glowSoon, glowSoonSolo: !!decision.glowSoonSolo, product: glowOnly ? "glow" : "360", sub: decision.subOn ? { until: subUntil, plan: subPlan } : null, cont: decision.open360Base ? contOf(decision.accessEnd) : null, photoUntil: decision.open360Base ? (decision.accessEnd || "") : "", ref: ref && ref.code && !glowOnly ? { code: ref.code, friends: ref.friends, months: ref.months, via: ref.via, until: decision.end360 } : null, replies, freeze: freeze ? { from: freeze.from || "", back: freeze.back || "", origStart: freeze.origStart || "" } : null });
+  return res.status(200).json({ allowed: true, reason: "ok", configured: true, startDate, phone, glow, glowFull: glowFullNow, glowSoon: decision.glowSoon, glowSoonSolo: !!decision.glowSoonSolo, product: glowOnly ? "glow" : "360", sub: decision.subOn ? { until: subUntil, plan: subPlan, next: subNext, cancelled: subCancelled } : null, cont: decision.open360Base ? contOf(decision.accessEnd) : null, photoUntil: decision.open360Base ? (decision.accessEnd || "") : "", ref: ref && ref.code && !glowOnly ? { code: ref.code, friends: ref.friends, months: ref.months, via: ref.via, until: decision.end360 } : null, replies, freeze: freeze ? { from: freeze.from || "", back: freeze.back || "", origStart: freeze.origStart || "" } : null });
 }

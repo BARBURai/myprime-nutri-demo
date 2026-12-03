@@ -100,7 +100,7 @@ const grab = (name) => {
   return HTML.slice(at, e + 1);
 };
 const helpers = `const esc = (s) => String(s == null ? "" : s); const il = (s) => { const p = String(s || "").match(/^(\\d{4})-(\\d{2})-(\\d{2})$/); return p ? p[3] + "." + p[2] + "." + p[1] : String(s || ""); };`;
-const box = new Function("return (function(){" + helpers + grab("stateBox") + grab("entryOf") + "return stateBox; })()")();
+const box = new Function("return (function(){" + helpers + grab("stateBox") + grab("subStateText") + grab("entryOf") + "return stateBox; })()")();
 // מ-v8.29 המקור בשם השורה והתאריכים בערך: "קורס האיפור המלא · הטבת סולו" ו-"<התחלה> עד <סוף>".
 const glowLine = (w) => { const m = box(w).match(/קורס האיפור המלא(?: · ([^<]*))?<\/span><b>([^<]*)</); return m ? (m[1] ? m[1] + " · " : "") + m[2] : "?"; };
 

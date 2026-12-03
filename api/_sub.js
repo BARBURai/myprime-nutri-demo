@@ -241,7 +241,9 @@ export async function handleCharge(body, deps, nowIso) {
   // **מכאן הכל הוא תוספת, ושום דבר כבר אינו משנה את התשובה לדף התשלום.**
   const notes = [];
   if (who.how !== "none") {
-    try { await deps.log(who.email, { field: "sub", to: rec.paidUntil, n: rec.count, plan: recPlan(rec) }); } catch (e) {}
+    // v8.99: גם מתי החיוב הבא, לשורה ביומן. בחבילה אין חיוב הבא.
+    const next = recPlan(rec) === "half" ? "" : (DATE_RE.test(String(rec.lastCharge || "")) ? addMonthIso(rec.lastCharge) : "");
+    try { await deps.log(who.email, { field: "sub", to: rec.paidUntil, n: rec.count, plan: recPlan(rec), next }); } catch (e) {}
     // **את התגית מוסיף דף התשלום, v8.96.** כאן רק מסמנים שהיא קיימת, כדי שהסריקה תוריד אותה
     // ביום שהגישה נגמרת.
     if (!rec.tagged) {
@@ -303,7 +305,7 @@ export async function sweep(deps, today, nowIso) {
     if (changed) {
       rec.at = nowIso;
       try { await deps.cmd(["HSET", SUB_HASH, em, JSON.stringify(rec)]); } catch (e) { out.failed.push(em); }
-      if (out.ended.includes(em) && rec.matched !== "none") { try { await deps.log(em, { field: "sub_end", to: rec.paidUntil, plan: recPlan(rec) }); } catch (e) {} }
+      if (out.ended.includes(em) && rec.matched !== "none") { try { await deps.log(em, { field: "sub_end", to: rec.paidUntil, plan: recPlan(rec), by: "מערכת", untagged: out.untagged.includes(em) }); } catch (e) {} }
     }
   }
   if (out.failed.length) {
@@ -316,7 +318,7 @@ export async function sweep(deps, today, nowIso) {
 //
 // deps.pay(body) מחזיר { status, json }. **רק 200 משנה משהו אצלנו.** 502 אומר שקארדקום לא
 // ענתה ושום דבר לא בוטל, ולכן המסך חייב לומר שהביטול נכשל.
-export async function cancelSub({ email, by }, deps, nowIso, today) {
+export async function cancelSub({ email, by, src }, deps, nowIso, today) {
   const em = low(email);
   let rec;
   try { rec = parseRec(await deps.cmd(["HGET", SUB_HASH, em])); }
@@ -333,6 +335,8 @@ export async function cancelSub({ email, by }, deps, nowIso, today) {
   if (!rec.cancelledAt) {
     rec.cancelledAt = String(j.cancelledAt || nowIso).slice(0, 10);
     rec.cancelledBy = String(by || "").slice(0, 40);
+    // v8.99: מאיפה בוטל, לסטטוס בכרטיס. "app" מהאפליקציה, "admin" מהמסך.
+    rec.cancelSrc = src === "app" ? "app" : "admin";
   }
   if (DATE_RE.test(String(j.paidUntil || "")) && j.paidUntil > (rec.paidUntil || "")) rec.paidUntil = j.paidUntil;
   clampCancelled(rec, today || String(nowIso).slice(0, 10));
@@ -344,7 +348,7 @@ export async function cancelSub({ email, by }, deps, nowIso, today) {
     // ההוראה בקארדקום כבר נעצרה. **המסך אומר את זה**, ולא מציג ביטול שנכשל.
     return { status: 200, json: { ok: true, already: !!j.already, paidUntil: rec.paidUntil, saved: false } };
   }
-  try { await deps.log(em, { field: "sub_cancel", to: rec.paidUntil }); } catch (e) {}
+  try { await deps.log(em, { field: "sub_cancel", to: rec.paidUntil, src: src === "app" ? "app" : "admin", ...(src === "app" ? { by: "היא עצמה" } : {}) }); } catch (e) {}
   if (tellHer) await tellCancel(em, rec, "cancel", deps, nowIso);
   try { await deps.bump(); } catch (e) {}
   return { status: 200, json: { ok: true, already: !!j.already, paidUntil: rec.paidUntil, cancelledAt: rec.cancelledAt, saved: true } };
@@ -358,6 +362,8 @@ export async function cancelSub({ email, by }, deps, nowIso, today) {
 async function tellCancel(email, rec, kind, deps, nowIso) {
   let t = "failed";
   try { t = await deps.notify(rec.phone, kind, ilDate(rec.paidUntil)); } catch (e) {}
+  // v8.99: שורה ביומן, אם ההודעה יצאה ואם לא ולמה. רון: "כל דבר שבוצע".
+  if (t !== "off" && rec.matched !== "none") { try { await deps.log(email, { field: "sub_tell", kind, res: t, by: "מערכת" }); } catch (e) {} }
   if (t === "ok") {
     if (kind === "cancel") rec.cancelTagged = true;
     rec.at = nowIso;
@@ -433,6 +439,7 @@ export async function handleEvent(body, deps, nowIso, today) {
     if (rec.cancelledAt) return { status: 200, json: { ok: true, dup: true, email: em } };
     rec.cancelledAt = day;
     rec.cancelledBy = "קארדקום";
+    rec.cancelSrc = "cardcom";
     clampCancelled(rec, day);
     tell = open && subOpen(rec, day) && !rec.cancelTagged;
   } else {
@@ -446,9 +453,32 @@ export async function handleEvent(body, deps, nowIso, today) {
   try { await deps.cmd(["HSET", SUB_HASH, em, JSON.stringify(rec)]); }
   catch (err) { return { status: 503, json: { ok: false, error: "store_failed" } }; }
   if (rec.matched !== "none") {
-    try { await deps.log(em, e.kind === "cancelled" ? { field: "sub_cancel", to: rec.paidUntil, src: "cardcom" } : { field: "sub_decline", to: rec.paidUntil }); } catch (err) {}
+    try { await deps.log(em, e.kind === "cancelled" ? { field: "sub_cancel", to: rec.paidUntil, src: "cardcom", by: "קארדקום" } : { field: "sub_decline", to: rec.paidUntil }); } catch (err) {}
     if (tell) await tellCancel(em, rec, e.kind === "cancelled" ? "cancel" : "decline", deps, nowIso);
     try { await deps.bump(); } catch (err) {}
   }
   return { status: 200, json: { ok: true, email: em, paidUntil: rec.paidUntil, told: tell } };
+}
+
+// ===== הפסקת המנוי מתוך האפליקציה. v8.99 =====
+//
+// רון: "הפסקת המנוי" בפרופיל, רק במנוי חודשי. **מותר רק ממכשיר שנכנס עם המייל שלה**:
+// deps.deviceOk(email, device) בודק שהמכשיר רשום תחת `devices:<email>`. עובר באותו `cancelSub`
+// של המסך, ולכן התגית, ההודעה בוואטסאפ והקיצור לחיוב הבא חלים בדיוק אותו דבר.
+// **ניסיון שנכשל נרשם ביומן, ובניסיון השני רון מקבל מייל.** ראה v8.99.
+export async function selfCancel({ email, device, attempt }, deps, nowIso, today) {
+  const em = low(email);
+  const dev = String(device || "").trim();
+  if (!em || !em.includes("@") || !dev || dev.length > 100) return { status: 400, json: { ok: false, error: "bad_body" } };
+  let ok = false;
+  try { ok = await deps.deviceOk(em, dev); } catch (e) { ok = false; }
+  if (!ok) return { status: 403, json: { ok: false, error: "device" } };
+  const out = await cancelSub({ email: em, by: "היא עצמה", src: "app" }, deps, nowIso, today);
+  if (out.status === 200) return out;
+  const n = Math.max(1, Math.min(9, parseInt(attempt, 10) || 1));
+  try { await deps.log(em, { field: "sub_selffail", err: out.json && out.json.error, by: "היא עצמה" }); } catch (e) {}
+  if (n >= 2) {
+    try { await deps.mail("מנוי: הפסקה מהאפליקציה נכשלה פעמיים", `<p>${esc(em)} ניסתה להפסיק את המנוי החודשי מהאפליקציה, ושני הניסיונות נכשלו (${esc((out.json && out.json.error) || "")}). שום דבר לא בוטל. היא קיבלה כפתור לשלוח לנו הודעה בוואטסאפ.</p>`); } catch (e) {}
+  }
+  return out;
 }
