@@ -220,16 +220,16 @@ const CHECKS = [
       {
         const checkins = {}; const log = [];
         // v8.90: ימי יומן לפי יומן המעקב, גם יום חלקי בלי מדליה. אימוני כוח לפי סרטוני
-        // האימון שהפעילה, ולא לפי הסימון ביומן: כאן 20 סימונים ביומן ו-7 סרטונים.
+        // האימון שהפעילה, ולא לפי הסימון ביומן: כאן 20 סימונים ביומן, 7 אימוני כוח ואימון מוביליטי אחד (v8.91), ושיעור ההסבר על המוביליטי אינו אימון.
         for (let i = 0; i < 20; i++) { const d = endIn(-i - 6); checkins[d] = { _done: true, strength: true }; log.push({ id: "x" + i, date: d, name: "תפוח", kcal: 50, p: 0, f: 0, c: 12, g: 100, meal: "בוקר" }); }
         for (let i = 0; i < 4; i++) checkins[endIn(-i - 30)] = { steps: 4000 };
-        const vids = { "W2D3-1": 1, "W2D5-0": 1, "W3D1-2": 1, "W3D3-1": 1, "W3D5-0": 1, "W4D1-2": 1, "W4D3-0": 1 };
+        const vids = { "W2D3-1": 1, "W2D5-0": 1, "W3D1-2": 1, "W3D3-1": 1, "W3D5-0": 1, "W4D1-2": 1, "W4D3-0": 1, "W9D1-2": 1, "W9D1-1": 1 };
         const { context, page, errors } = await openApp(browser, device, { day: 60, seed: { checkins, log }, accessExtra: { cont: { track: "smart", end: endIn(5) } }, beforeLoad: (c) => c.addInitScript((v) => { localStorage.setItem("mp_content_done_v1", JSON.stringify(v)); }, vids) });
         await noFast(page);
         let l = await look(page);
         if (l.win !== 1) bad.push(`5 ימים: המסך המלא לא נפתח מעצמו ${JSON.stringify(l)}`);
         const st = await page.locator('[data-cont="stats"]').innerText().catch(() => "");
-        if (!/20[\s\S]*מדליות/.test(st) || !/24[\s\S]*ימי יומן/.test(st) || !/7[\s\S]*אימוני כוח/.test(st)) bad.push(`מספרים: ${st}`);
+        if (!/20[\s\S]*מדליות/.test(st) || !/24[\s\S]*ימי יומן/.test(st) || !/8[\s\S]*אימוני כוח/.test(st)) bad.push(`מספרים: ${st}`);
         if (!(await page.locator("text=תסתכלי כמה דרך עשית").count())) bad.push("אין כותרת עם מספרים");
         await page.locator("text=אחר כך").click(); await page.waitForTimeout(300);
         if ((await look(page)).win) bad.push("אחר כך לא סגר");
