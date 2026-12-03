@@ -12,7 +12,7 @@ import { RECIPES } from "./recipes";
 import { SWEETS } from "./sweets";
 import IosInstallWalk from "./features/IosInstallWalk";
 import { CHECKIN_GROUPS, CHECKIN_TASKS, activeTasks } from "./checkins";
-import { ContentDayCard, ContentModule, contentForDay, usageSummary, strengthWorkoutsDone } from "./content/ContentModule";
+import { ContentDayCard, ContentModule, contentForDay, usageSummary, strengthWorkoutsDone, videoLessonsDone } from "./content/ContentModule";
 import { GLOW_STARTED_KEY, hasGlow, glowStarted } from "./content/glow";
 import { applyContentOrder } from "./content/data";
 import { labelName } from "../lib/catfilter.js";
@@ -768,7 +768,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-const VERSION = "8.92";
+const VERSION = "8.93";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
@@ -5152,8 +5152,18 @@ function contDaysLeft(end, today) {
   return Math.round((parseDay(end) - parseDay(today)) / 86400000);
 }
 function contDdMm(d) { const t = parseDay(d); return `${pad2(t.getUTCDate())}.${pad2(t.getUTCMonth() + 1)}`; }
-// רק מספר מכובד מוצג. פחות משניים כאלה: הגרסה בלי מספרים.
-function contStats(checkins, log) {
+// רק מספר מכובד מוצג. v8.93, החלטת רון: אחרי שלושת הקבועים באים הישגים חלופיים, כל
+// אחד רק מעל הרף שלו. פחות משלושה בסך הכל: הגרסה בלי מספרים. יותר משישה: שישה הראשונים.
+function contLongestStreak(checkins, startDate, today) {
+  if (!startDate || !checkins || !today) return 0;
+  let best = 0, cur = 0;
+  for (let d = startDate; d <= today; d = addDays(d, 1)) {
+    if (checkins[d] && checkins[d]._done) { cur++; if (cur > best) best = cur; }
+    else if (dowOf(d) !== 0 && d !== today) cur = 0;
+  }
+  return best;
+}
+function contStats(checkins, log, startDate, today, stepsByDate) {
   const days = Object.values(checkins || {});
   const medals = days.filter((x) => x && x._done).length;
   // v8.90, החלטת רון: אימוני כוח לפי סרטוני האימון שהפעילה, ולא לפי הסימון ביומן.
@@ -5166,7 +5176,19 @@ function contStats(checkins, log) {
     { n: diary, label: "ימי יומן", ok: diary >= 14 },
     { n: strength, label: "אימונים", ok: strength >= 6 },
   ];
-  return all.filter((s) => s.ok);
+  let trophies = 0;
+  if (startDate && today) for (let w = 1; w <= 10; w++) if (weekTrophyEarned(checkins || {}, startDate, w, today)) trophies++;
+  const steps = Object.values(stepsByDate || {}).reduce((a, v) => a + (Number(v) > 0 ? Number(v) : 0), 0);
+  const streak = contLongestStreak(checkins, startDate, today);
+  const lessons = videoLessonsDone();
+  all.push(
+    { n: trophies, label: "גביעים", ok: trophies >= 2 },
+    { n: steps.toLocaleString("en-US"), label: "צעדים", ok: steps >= 200000 },
+    { n: streak, label: "ימים ברצף", ok: streak >= 7 },
+    { n: lessons, label: "שיעורים", ok: lessons >= 50 },
+  );
+  const got = all.filter((s) => s.ok);
+  return got.length >= 3 ? got.slice(0, 6) : [];
 }
 function contPayUrl(plan, info) {
   const h = typeof location !== "undefined" ? location.hostname : "";
@@ -5204,9 +5226,10 @@ function ContOffer({ variant, name, end, stats, pay, onClose, onLater, onPaid })
   const hl = { color: P.purple, fontWeight: 700 };
   const btn = (outline) => ({ display: "block", width: "100%", textAlign: "center", background: outline ? "#fff" : P.brand, color: outline ? P.deep : "#fff", fontSize: 18, fontWeight: 700, borderRadius: 14, padding: 14, border: outline ? `2px solid ${P.brand}` : "none", boxShadow: outline ? "none" : "0 4px 12px rgba(212,93,121,.35)", textDecoration: "none", boxSizing: "border-box", fontFamily: fontStack });
   const recap = stats && stats.length > 0 && (
-    <div data-cont="stats" style={{ background: "#fff", borderRadius: 18, padding: "14px 12px", margin: "14px 0 18px", display: "flex", justifyContent: "space-around", textAlign: "center", border: `1px solid ${P.line}` }}>
-      {stats.map((s) => <div key={s.label}><b style={{ display: "block", fontSize: 26, color: P.brand }}>{s.n}</b><span style={{ fontSize: 14, color: P.ink }}>{s.label}</span></div>)}
-    </div>
+    <p data-cont="stats" style={{ ...para, margin: "14px 0 16px" }}>
+      <b style={{ display: "block", marginBottom: 2 }}>הנה כמה דברים חשובים שהשגת עד כה:</b>
+      {stats.map((s, i) => <span key={s.label}>{i > 0 && " · "}<b style={{ color: P.brand, whiteSpace: "nowrap" }}>{s.n} {s.label}</b></span>)}
+    </p>
   );
   const Ck = () => <span style={{ flex: "none", width: 22, height: 22, borderRadius: "50%", background: P.brand, color: "#fff", fontSize: 14, display: "flex", alignItems: "center", justifyContent: "center", marginTop: 1 }}>✓</span>;
   const inc = ["כל האימונים והשיעורים, לחזור אליהם מתי שבא לך", "יומן המעקב, המשימות והמדליות", "מצלמת ארוחה ומקבלת ניתוח תוך שניות", "תזכורת בכל ערב למלא את היומן, שלא נותנת להרגל להתפוגג"];
@@ -7879,7 +7902,7 @@ export default function App() {
   const contLeft = cont && cont.end && !contSubOn && !preStart ? contDaysLeft(cont.end, today) : null;
   const contCardOn = contLeft !== null && contLeft >= 0 && contLeft <= CONT_CARD_DAYS;
   const contPay = { email: gateEmail, phone: gatePhone, first: (profile.name || gateName || "").trim().split(/\s+/)[0] || "" };
-  const contStatsNow = contStats(checkins, log);
+  const contStatsNow = contStats(checkins, log, profile.startDate, today, stepsByDate);
   const contEnded = gateCont ? { name: profile.name || gateName, end: gateCont.end, stats: contStatsNow, pay: contPay, onPaid: () => checkAccess(gateEmail, gateName) } : null;
   const tourView = sheet === "caloriemenu" ? "caloriemenu" : sheet === "steps" ? "steps" : (modal && modal.kind && modal.kind !== "recipe") ? "addfood" : "day";
   const markTourSeen = () => setProfile((p) => (p.tipsSeen || []).includes("appTour") ? p : { ...p, tipsSeen: [...(p.tipsSeen || []), "appTour"] });
@@ -8756,7 +8779,7 @@ export default function App() {
             {sheet === "collection" && <CollectionModal checkins={checkins} startDate={profile.startDate} today={today} viewDate={selectedDate} keepShabbat={profile.keepShabbat} stepsByDate={stepsByDate} waterByDate={waterByDate} log={log} targets={targets} cupMl={profile.cupMl} activityLog={activityLog} onClose={() => setSheet(null)} />}
             {sheet === "content" && CONTENT_ENABLED && <ContentModule week={programWeekFor(profile.startDate, selectedDate)} dow={dowOf(selectedDate)} todayWeek={programWeekFor(profile.startDate, TODAY)} todayDow={dowOf(TODAY)} glow={glow} glowFull={glowFull} C={C} font={fontStack} backRef={contentBackRef} startGlow={glowDirect} onGlowStart={() => setGlowSeen(true)} onClose={() => { setSheet(null); setGlowDirect(false); }} />}
             {sheet === "onboard" && <OnboardingModal onClose={() => setSheet(null)} />}
-            {contOpen && cont && cont.end && <ContOffer variant={contStatsNow.length >= 2 ? "win" : "alt"} name={profile.name || gateName} end={cont.end} stats={contStatsNow} pay={contPay} onClose={() => setContOpen(false)} onLater={() => setContOpen(false)} />}
+            {contOpen && cont && cont.end && <ContOffer variant={contStatsNow.length >= 3 ? "win" : "alt"} name={profile.name || gateName} end={cont.end} stats={contStatsNow} pay={contPay} onClose={() => setContOpen(false)} onLater={() => setContOpen(false)} />}
             {sheet === "catchup" && <CatchupModal progDay={programDayNumber(profile.startDate, TODAY)} onClose={() => { setSheet(null); setProfile((p) => ({ ...p, catchup: "done" })); }} />}
 
             {tour && tour.steps[tour.i] && tour.steps[tour.i].view === tourView && <TutorialOverlay steps={tour.steps} idx={tour.i} onNext={tourAdvance} onChoice={tourChoice} onEnd={tourEnd} onBack={tourBack} />}

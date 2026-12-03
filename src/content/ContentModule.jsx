@@ -969,6 +969,16 @@ export function strengthWorkoutsDone() {
   return n;
 }
 
+// מסלולי ההמשך, v8.93: כמה סרטונים בתוכנית היא סיימה, להישג החלופי "שיעורים".
+export function videoLessonsDone() {
+  const done = loadStore(DONE_KEY);
+  let n = 0;
+  CONTENT_DAYS.forEach((d) => (d.lessons || []).forEach((l, i) => {
+    if (l.videoId && done[lessonKey(d.week, d.day, i)]) n++;
+  }));
+  return n;
+}
+
 export function usageSummary() {
   const done = loadStore(DONE_KEY);
   const views = loadStore(VIEWS_KEY);

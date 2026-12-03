@@ -230,6 +230,9 @@ const CHECKS = [
         if (l.win !== 1) bad.push(`5 ימים: המסך המלא לא נפתח מעצמו ${JSON.stringify(l)}`);
         const st = await page.locator('[data-cont="stats"]').innerText().catch(() => "");
         if (!/20[\s\S]*מדליות/.test(st) || !/24[\s\S]*ימי יומן/.test(st) || !/8[\s\S]*אימונים/.test(st) || /אימוני כוח/.test(st)) bad.push(`מספרים: ${st}`);
+        // v8.93: שורת טקסט ולא תיבות, והישג חלופי אחרי שלושת הקבועים (20 ימים ברצף).
+        if (process.env.E2E_SHOTS && device.name === "אייפון (מנוע כרום)") { await page.locator('[data-cont="stats"]').scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.E2E_SHOTS}/cont-stats.png` }); }
+        if (!/הנה כמה דברים חשובים שהשגת עד כה/.test(st) || !/20[\s\S]*ימים ברצף/.test(st)) bad.push(`שורת ההישגים: ${st}`);
         if (!(await page.locator("text=תסתכלי כמה דרך עשית").count())) bad.push("אין כותרת עם מספרים");
         await page.locator("text=אחר כך").click(); await page.waitForTimeout(300);
         if ((await look(page)).win) bad.push("אחר כך לא סגר");
@@ -238,6 +241,19 @@ const CHECKS = [
         l = await look(page);
         if (l.win || l.alt) bad.push("המסך המלא חזר אחרי טעינה");
         if (l.card !== 1) bad.push("הכרטיס נעלם אחרי טעינה");
+        if (errors.length) bad.push("שגיאה: " + errors[0]);
+        await context.close();
+      }
+      // 2ב. v8.93: רק שני הישגים מעל הרף (12 מדליות לסירוגין ו-16 ימי יומן, בלי רצף ובלי אימונים):
+      // שניים אינם מספיקים, והיא מקבלת את הגרסה בלי מספרים.
+      {
+        const checkins = {};
+        for (let i = 0; i < 12; i++) checkins[endIn(-6 - i * 2)] = { _done: true };
+        for (let i = 0; i < 4; i++) checkins[endIn(-40 - i * 2)] = { steps: 4000 };
+        const { context, page, errors } = await openApp(browser, device, { day: 60, seed: { checkins }, accessExtra: { cont: { track: "smart", end: endIn(5) } } });
+        await noFast(page);
+        const l = await look(page);
+        if (l.alt !== 1 || l.win || (await page.locator('[data-cont="stats"]').count())) bad.push(`שני הישגים: ${JSON.stringify(l)}`);
         if (errors.length) bad.push("שגיאה: " + errors[0]);
         await context.close();
       }
