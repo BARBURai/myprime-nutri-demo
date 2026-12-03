@@ -203,6 +203,9 @@ const CHECKS = [
         await page.locator('[data-tut="contcard"]').click(); await page.waitForTimeout(300);
         l = await look(page);
         if (l.alt !== 1) bad.push("הקשה על הכרטיס לא פתחה את המסך");
+        // v8.90: פתיחה מהכרטיס מסמנת שראתה, ולכן המסך לא יקפוץ לה שוב שבוע לפני הסוף.
+        const seenK = await page.evaluate(() => localStorage.getItem("mp_cont_offer_seen_v1"));
+        if (seenK !== endIn(10)) bad.push(`פתיחה מהכרטיס לא סימנה שראתה: ${seenK}`);
         const href = await page.locator('[data-cont="pay-monthly"]').getAttribute("href").catch(() => "");
         if (!/monthly-smart1\?email=qa%40myprime\.co\.il/.test(href || "")) bad.push(`קישור חודשי: ${href}`);
         const half = await page.locator('[data-cont="pay-half"]').getAttribute("href").catch(() => "");
@@ -216,13 +219,17 @@ const CHECKS = [
       // 2. חמישה ימים לפני, עם מספרים מכובדים: המסך המלא מעצמו, "אחר כך" סוגר, ובטעינה הבאה לא חוזר.
       {
         const checkins = {}; const log = [];
-        for (let i = 0; i < 20; i++) { const d = endIn(-i - 6); checkins[d] = { _done: true, ...(i < 7 ? { strength: true } : {}) }; log.push({ id: "x" + i, date: d, name: "תפוח", kcal: 50, p: 0, f: 0, c: 12, g: 100, meal: "בוקר" }); }
-        const { context, page, errors } = await openApp(browser, device, { day: 60, seed: { checkins, log }, accessExtra: { cont: { track: "smart", end: endIn(5) } } });
+        // v8.90: ימי יומן לפי יומן המעקב, גם יום חלקי בלי מדליה. אימוני כוח לפי סרטוני
+        // האימון שהפעילה, ולא לפי הסימון ביומן: כאן 20 סימונים ביומן ו-7 סרטונים.
+        for (let i = 0; i < 20; i++) { const d = endIn(-i - 6); checkins[d] = { _done: true, strength: true }; log.push({ id: "x" + i, date: d, name: "תפוח", kcal: 50, p: 0, f: 0, c: 12, g: 100, meal: "בוקר" }); }
+        for (let i = 0; i < 4; i++) checkins[endIn(-i - 30)] = { steps: 4000 };
+        const vids = { "W2D3-1": 1, "W2D5-0": 1, "W3D1-2": 1, "W3D3-1": 1, "W3D5-0": 1, "W4D1-2": 1, "W4D3-0": 1 };
+        const { context, page, errors } = await openApp(browser, device, { day: 60, seed: { checkins, log }, accessExtra: { cont: { track: "smart", end: endIn(5) } }, beforeLoad: (c) => c.addInitScript((v) => { localStorage.setItem("mp_content_done_v1", JSON.stringify(v)); }, vids) });
         await noFast(page);
         let l = await look(page);
         if (l.win !== 1) bad.push(`5 ימים: המסך המלא לא נפתח מעצמו ${JSON.stringify(l)}`);
         const st = await page.locator('[data-cont="stats"]').innerText().catch(() => "");
-        if (!/20[\s\S]*מדליות/.test(st) || !/7[\s\S]*אימוני כוח/.test(st)) bad.push(`מספרים: ${st}`);
+        if (!/20[\s\S]*מדליות/.test(st) || !/24[\s\S]*ימי יומן/.test(st) || !/7[\s\S]*אימוני כוח/.test(st)) bad.push(`מספרים: ${st}`);
         if (!(await page.locator("text=תסתכלי כמה דרך עשית").count())) bad.push("אין כותרת עם מספרים");
         await page.locator("text=אחר כך").click(); await page.waitForTimeout(300);
         if ((await look(page)).win) bad.push("אחר כך לא סגר");
