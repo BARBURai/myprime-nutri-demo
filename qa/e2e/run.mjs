@@ -229,7 +229,7 @@ const CHECKS = [
         let l = await look(page);
         if (l.win !== 1) bad.push(`5 ימים: המסך המלא לא נפתח מעצמו ${JSON.stringify(l)}`);
         const st = await page.locator('[data-cont="stats"]').innerText().catch(() => "");
-        if (!/20[\s\S]*מדליות/.test(st) || !/24[\s\S]*ימי יומן/.test(st) || !/8[\s\S]*אימוני כוח/.test(st)) bad.push(`מספרים: ${st}`);
+        if (!/20[\s\S]*מדליות/.test(st) || !/24[\s\S]*ימי יומן/.test(st) || !/8[\s\S]*אימונים/.test(st) || /אימוני כוח/.test(st)) bad.push(`מספרים: ${st}`);
         if (!(await page.locator("text=תסתכלי כמה דרך עשית").count())) bad.push("אין כותרת עם מספרים");
         await page.locator("text=אחר כך").click(); await page.waitForTimeout(300);
         if ((await look(page)).win) bad.push("אחר כך לא סגר");

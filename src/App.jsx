@@ -768,7 +768,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-const VERSION = "8.91";
+const VERSION = "8.92";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
@@ -5164,7 +5164,7 @@ function contStats(checkins, log) {
   const all = [
     { n: medals, label: "מדליות", ok: medals >= 10 },
     { n: diary, label: "ימי יומן", ok: diary >= 14 },
-    { n: strength, label: "אימוני כוח", ok: strength >= 6 },
+    { n: strength, label: "אימונים", ok: strength >= 6 },
   ];
   return all.filter((s) => s.ok);
 }
