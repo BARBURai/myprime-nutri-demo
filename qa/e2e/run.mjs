@@ -2593,6 +2593,46 @@ const CHECKS = [
     },
   },
   {
+    // v9.07: חיפוש בשאלות ותשובות. רון: "שזה יהיה חיפוש טוב, שהם כן ימצאו דברים".
+    // שני הצדדים: חיפוש שמוצא (גם רק בתשובה, עם סימון), וחיפוש שלא מוצא.
+    name: "חיפוש בשאלות ותשובות מוצא, מסמן, ואומר כשאין",
+    async run(browser, device) {
+      const { context, page, errors } = await openApp(browser, device);
+      const bad = [];
+      await page.locator("text=פרופיל").last().click();
+      await page.waitForTimeout(600);
+      await page.locator("text=שאלות, תשובות ועזרה").first().click();
+      await page.waitForTimeout(600);
+      const more = await page.locator("[data-faq-more]").innerText().catch(() => "");
+      if (!more.includes("בבועת ההערות או בוואטסאפ")) bad.push("שורת ההפניה: " + more.slice(0, 50));
+      if (await page.locator("text=אפשר לשלוח אותה בקבוצה").count()) bad.push("נשאר 'בקבוצה'");
+      const total = await page.locator("[data-faq-item]").count();
+      const s = page.locator("[data-faq-search]");
+      await s.fill("משקלים");
+      await page.waitForTimeout(300);
+      const first = await page.locator("[data-faq-item]").first().innerText().catch(() => "");
+      if (!first.startsWith("איך אני יודעת מתי נכון להעלות דרגת קושי")) bad.push("משקלים: " + first.slice(0, 30));
+      if (await page.locator("text=סיור באפליקציה").count()) bad.push("כפתור הסיור לא מוסתר בזמן חיפוש");
+      if (!(await page.locator("[data-faq-snip] mark").count())) bad.push("אין קטע מסומן מהתשובה");
+      await page.locator("[data-faq-item]").first().click();
+      await page.waitForTimeout(300);
+      const marks = await page.locator("[data-faq-item] mark").count();
+      if (marks < 3) bad.push("סימונים בתשובה הפתוחה: " + marks);
+      if (!(await page.locator("b:has-text('ומה אם זה ממש קשה לך?')").count())) bad.push("כותרת בתוך התשובה אינה מודגשת");
+      await s.fill("מתכון");
+      await page.waitForTimeout(300);
+      const empty = await page.locator("[data-faq-empty]").innerText().catch(() => "");
+      if (!empty.startsWith("לא נמצאה שאלה מתאימה.")) bad.push("ריק: " + empty.slice(0, 30));
+      if (!(await page.locator('[data-faq-empty] a[href="https://wa.me/972547304177"]').count())) bad.push("אין קישור וואטסאפ בריק");
+      await page.locator('button[aria-label="ניקוי"]').click();
+      await page.waitForTimeout(300);
+      const back = await page.locator("[data-faq-item]").count();
+      if (back !== total) bad.push(`אחרי ניקוי ${back} מתוך ${total}`);
+      await context.close();
+      return { ok: bad.length === 0 && errors.length === 0, detail: bad.length ? bad.join(" · ") : `שגיאות ${errors.length ? errors[0].slice(0, 40) : "אין"}` };
+    },
+  },
+  {
     // בקשה של הילה: "כדאי להוסיף חיפוש במאכלים האחרונים שאכלתי." ההחלטה של רון:
     // החיפוש חוצה את שתי הלשוניות, כי מי שמחפשת במועדפים ולא מוצאת לא תחשוב
     // להחליף לשונית ולחפש שוב. שני הצדדים באותו תרחיש בכוונה: שהחיפוש מוצא בשתי

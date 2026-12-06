@@ -11,6 +11,7 @@ import { DecodeHintType, BarcodeFormat } from "@zxing/library";
 import { RECIPES } from "./recipes";
 import { SWEETS } from "./sweets";
 import IosInstallWalk from "./features/IosInstallWalk";
+import { searchFaq, markParts, snippet as faqSnippet } from "./features/faqSearch";
 import { CHECKIN_GROUPS, CHECKIN_TASKS, activeTasks } from "./checkins";
 import { ContentDayCard, ContentModule, contentForDay, usageSummary, strengthWorkoutsDone, videoLessonsDone } from "./content/ContentModule";
 import { GLOW_STARTED_KEY, hasGlow, glowStarted } from "./content/glow";
@@ -781,7 +782,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-const VERSION = "9.06";
+const VERSION = "9.07";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
@@ -7153,6 +7154,8 @@ const FAQ_ITEMS = [
   { q: "אפשר להזין פעילות גופנית בכל יום?", a: "כן, בכל יום ובלי הגבלה. לוחצים על הפלוס במרכז המסך, בוחרים \"פעילות גופנית\", ומזינים את סוג הפעילות ואת משך הזמן. הקלוריות שנשרפו מתווספות לתקציב היומי שלך באותו יום.\n\nתיבת הסימון \"אימון כוח\" ביומן המעקב מופיעה בראשון, שלישי וחמישי, כי אלה ימי אימוני הכוח בתוכנית. אימון נוסף בכל יום אחר נרשם ונספר בדיוק אותו דבר, פשוט אין לו תיבה לסמן." },
   { q: "מה קורה לקלוריות שאני שורפת בפעילות גופנית?", a: "כל פעילות גופנית שתזיני מתווספת לתקציב הקלורי היומי שלך - כלומר מגדילה את הכמות שמותר לך לאכול באותו יום. הליכה לא מוזנת כפעילות כי היא נספרת אוטומטית דרך הצעדים." },
   { q: "אני רצה, והאפליקציה בטלפון סופרת גם את הצעדים של הריצה. זו לא כפילות?", a: "נכון, בלי קיזוז הריצה נספרת פעמיים: פעם בצעדים ופעם בפעילות הגופנית. כדי לקזז, בודקים באפליקציית הצעדים בטלפון את הצעדים לפי שעות, ומורידים מסך הצעדים של היום את הצעדים של שעת הריצה. את המספר שנשאר מזינים באפליקציה, ואת הריצה עצמה רושמים בפעילות הגופנית עם כל הזמן שרצת." },
+  // v9.07, בנוסח של ענת. רון: "שאלה חדשה להוסיף לשם".
+  { q: "איך אני יודעת מתי נכון להעלות דרגת קושי באימונים?", a: "כשאת מסיימת תרגיל באימון כמעט בלי קושי, כלומר היית יכולה בקלות לעשות לפחות עוד 2 חזרות.\n\nאיך נכון להעלות את דרגת הקושי?\nקודם כל, בהגדלת טווח התנועה: אותו משקל, אבל לרדת הרבה יותר נמוך.\nרק אחרי שהגדלת את טווח התנועה, ושוב הגעת למצב שהעומס כבר לא קשה עבורך, אפשר להעלות גם משקלים. אני ממליצה להעלות בקפיצות של 1 עד 2 ק\"ג בבת אחת, ולא יותר.\n\nומה אם זה ממש קשה לך?\nקודם כל, זה סימן מעולה! אין עליית מדרגה בלי שיהיה קשה. במקרה כזה אפשר לווסת את דרגת הקושי בהקטנת טווח התנועה (עם המשקל החדש) ובהקטנת מספר החזרות. עם הזמן תראי שהטווח והקצב גדלים בחזרה.\n\nהאם הגיוני שאצטרך משקלים שונים?\nברור. את עובדת עם קבוצות שרירים שונות, גדולות וקטנות, ולכן מובן שהמשקלים יהיו שונים. אצל נשים יש בשרירי הרגליים והישבן פוטנציאל כוח גדול יותר מאשר בפלג הגוף העליון, ולכן ככל שתתקדמי, הגיוני מאוד שתוכלי לעבוד עם משקלים גבוהים משמעותית בפלג הגוף התחתון.\n\nתהני!", b: ["איך נכון להעלות את דרגת הקושי?", "ומה אם זה ממש קשה לך?", "האם הגיוני שאצטרך משקלים שונים?"] },
   // שש נשים שאלו את זה. מוצגת אך ורק עד שמשימת החלבון נפתחת, כי משם והלאה
   // הטבעת קיימת ביומן והשאלה עונה על עצמה. החלטה של רון.
   { q: "למה אני לא רואה כמה חלבון ופחמימות אכלתי כל יום?", a: "מתחת לכל מאכל שרשמת ביומן מופיע הפירוט שלו: חלבון, שומן ופחמימות. זה נמצא שם מהיום הראשון.\n\nהסיכום היומי של החלבון, השומן והפחמימות יופיע החל משבוע 3, יחד עם התחלת משימת החלבון.\n\nעד אז אנחנו מתמקדות במה שקשור למשימות הקיימות, ומוסיפות את הנתונים הרלוונטיים בהתאם למשימות שנפתחות.", untilMacro: true, b: "הסיכום היומי" },
@@ -7177,6 +7180,24 @@ function withBold(text, phrase) {
   if (i < 0) return text;
   return [text.slice(0, i), <b key="b">{phrase}</b>, text.slice(i + phrase.length)];
 }
+// v9.07: מילים שנמצאו בחיפוש מסומנות בצהוב.
+const FAQ_MARK = { background: "#FCE3A8", color: "inherit", borderRadius: 3, padding: "0 1px" };
+function Marked({ text, hits }) {
+  return markParts(text, hits).map((p, k) => p.m ? <mark key={k} style={FAQ_MARK}>{p.t}</mark> : <React.Fragment key={k}>{p.t}</React.Fragment>);
+}
+// תשובה עם הדגשות: b הוא מחרוזת אחת או רשימה. שורה שהיא כולה הדגשה הופכת לכותרת.
+function FaqAnswer({ a, b, hits }) {
+  const bs = Array.isArray(b) ? b : (b ? [b] : []);
+  if (!hits || !hits.size) {
+    if (bs.length <= 1) return withBold(a, bs[0]);
+    return String(a).split("\n").map((line, k) => <React.Fragment key={k}>{k > 0 && "\n"}{bs.includes(line.trim()) ? <b>{line}</b> : line}</React.Fragment>);
+  }
+  return String(a).split("\n").map((line, k) => {
+    const inner = <Marked text={line} hits={hits} />;
+    const bold = bs.includes(line.trim());
+    return <React.Fragment key={k}>{k > 0 && "\n"}{bold ? <b>{inner}</b> : inner}</React.Fragment>;
+  });
+}
 function FaqModal({ onClose, onStartTour, startDate, onReset, onLogout, hasFutureEntries, onClearFuture, backupOn }) {
   const [open, setOpen] = useState(-1);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -7185,26 +7206,41 @@ function FaqModal({ onClose, onStartTour, startDate, onReset, onLogout, hasFutur
   // שאלה שמסומנת untilMacro יורדת מהרשימה ברגע שמשימת החלבון נפתחה.
   const macroOpen = unlockedOn(startDate, TODAY, MACRO_UNLOCK);
   const items = FAQ_ITEMS.filter((f) => !f.untilMacro || !macroOpen);
-  const Item = ({ q, a, guide, b, i }) => (
-    <div onClick={() => setOpen(open === i ? -1 : i)} style={{ border: `1px solid ${C.line}`, borderRadius: 12, padding: "12px 13px", marginBottom: 8, cursor: "pointer" }}>
+  // v9.07: חיפוש בשאלות ובתשובות, כולל "מסכים באפליקציה".
+  const [query, setQuery] = useState("");
+  const all = [...items.map((f, i) => ({ ...f, i })), ...topics.map((t, j) => ({ q: t.title, a: t.text, i: 100 + j }))];
+  const found = searchFaq(all, query);
+  const Item = ({ q, a, guide, b, i, qh, ah }) => (
+    <div data-faq-item onClick={() => setOpen(open === i ? -1 : i)} style={{ border: `1px solid ${C.line}`, borderRadius: 12, padding: "12px 13px", marginBottom: 8, cursor: "pointer" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-        <span style={{ fontSize: 15.5, fontWeight: 600, color: C.ink }}>{q}</span>
+        <span style={{ fontSize: 15.5, fontWeight: 600, color: C.ink }}>{qh ? <Marked text={q} hits={qh} /> : q}</span>
         <ChevronDown size={18} color={C.sub} style={{ flexShrink: 0, transform: open === i ? "rotate(180deg)" : "none", transition: "transform .2s" }} />
       </div>
-      {open === i && <div style={{ fontSize: 14.5, color: C.sub, lineHeight: 1.6, marginTop: 8, whiteSpace: "pre-line" }} onClick={(e) => e.stopPropagation()}>{withBold(a, b)}{guide && <StepGuideLink style={{ marginTop: 10 }} />}</div>}
+      {open !== i && ah && (!qh || !qh.size) && ah.size > 0 && <div data-faq-snip style={{ fontSize: 13, color: C.sub, lineHeight: 1.5, marginTop: 6 }}><Marked text={faqSnippet(a, ah)} hits={ah} /></div>}
+      {open === i && <div style={{ fontSize: 14.5, color: C.sub, lineHeight: 1.6, marginTop: 8, whiteSpace: "pre-line" }} onClick={(e) => e.stopPropagation()}><FaqAnswer a={a} b={b} hits={ah} />{guide && <StepGuideLink style={{ marginTop: 10 }} />}</div>}
     </div>
   );
+  const WA_HELP = "https://wa.me/972547304177";
+  const waLink = <a href={WA_HELP} target="_blank" rel="noopener noreferrer" style={{ color: C.brandD, fontWeight: 600 }}>בוואטסאפ</a>;
   return (
     <SheetShell title="שאלות ותשובות" onClose={onClose}>
       <div style={{ maxHeight: "62vh", overflowY: "auto", margin: "0 -4px", padding: "0 4px" }}>
         <div style={{ fontSize: 14, color: C.sub, marginBottom: 10, lineHeight: 1.6 }}>כל מה שכדאי לדעת על השימוש באפליקציה, במקום אחד. הקישי על שאלה כדי לפתוח.</div>
-        <div style={{ background: C.infoBg, borderRadius: 12, padding: "11px 13px", marginBottom: 12, fontSize: 13.5, color: C.ink, lineHeight: 1.55 }}>יש לך שאלה נוספת שלא מופיעה כאן? אפשר לשלוח אותה בקבוצה ולקבל מענה.</div>
+        <div data-faq-more style={{ background: C.infoBg, borderRadius: 12, padding: "11px 13px", marginBottom: 12, fontSize: 13.5, color: C.ink, lineHeight: 1.55 }}>יש לך שאלה נוספת שלא מופיעה כאן? אפשר לכתוב לנו בבועת ההערות או {waLink} ולקבל מענה.</div>
+        <div style={{ position: "relative", marginBottom: 12 }}>
+          <Search size={18} color={C.ink} style={{ position: "absolute", insetInlineStart: 12, top: "50%", transform: "translateY(-50%)", pointerEvents: "none" }} />
+          <input data-faq-search type="text" inputMode="search" enterKeyHint="search" autoComplete="off" value={query} onChange={(e) => { setQuery(e.target.value); setOpen(-1); }} placeholder="חיפוש שאלה או נושא" style={{ width: "100%", boxSizing: "border-box", border: `1.5px solid ${C.line}`, borderRadius: 12, padding: "12px 40px 12px 40px", fontSize: 16, fontFamily: fontStack, color: C.ink, background: "#fff", outline: "none" }} />
+          {query && <button aria-label="ניקוי" onClick={() => { setQuery(""); setOpen(-1); }} style={{ position: "absolute", insetInlineEnd: 8, top: "50%", transform: "translateY(-50%)", border: "none", background: C.line, borderRadius: "50%", width: 26, height: 26, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", padding: 0 }}><X size={14} color={C.ink} /></button>}
+        </div>
+        {found ? (found.length ? found.map((r) => { const f = all[r.index]; return <Item key={`s${f.i}`} q={f.q} a={f.a} guide={f.guide} b={f.b} i={f.i} qh={r.qHits} ah={r.aHits} />; })
+          : <div data-faq-empty style={{ background: C.brandBg, borderRadius: 12, padding: 14, fontSize: 14.5, lineHeight: 1.6, textAlign: "center", color: C.brandD }}>לא נמצאה שאלה מתאימה. אפשר לכתוב לנו בבועת ההערות או {waLink}.</div>) : <>
         {onStartTour
           ? <button onClick={onStartTour} style={{ width: "100%", boxSizing: "border-box", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, border: "none", borderRadius: 12, padding: "13px", marginBottom: 14, background: C.brand, color: "#fff", fontSize: 15.5, fontWeight: 700, fontFamily: fontStack, cursor: "pointer" }}><Sparkles size={17} /> סיור באפליקציה <span style={{ fontWeight: 400, fontSize: 13, opacity: 0.9 }}>(מעבר לשבוע ראשון, יום שלישי)</span></button>
           : <div style={{ background: C.brandBg, borderRadius: 12, padding: "12px 13px", marginBottom: 14, fontSize: 14, color: C.brandD, lineHeight: 1.6, textAlign: "center" }}>הסיור המודרך באפליקציה ייפתח כשהתוכנית שלך מתחילה 💜</div>}
         {items.map((f, i) => <Item key={`f${i}`} q={f.q} a={f.a} guide={f.guide} b={f.b} i={i} />)}
         <div style={{ fontSize: 15, fontWeight: 700, color: C.ink, margin: "16px 0 8px" }}>מסכים באפליקציה</div>
         {topics.map((t, j) => <Item key={`t${j}`} q={t.title} a={t.text} i={100 + j} />)}
+        </>}
         {hasFutureEntries && (
           <div style={{ borderTop: `1px solid ${C.line}`, paddingTop: 14, marginTop: 18 }}>
             <Btn variant="ghost" onClick={() => onClearFuture && onClearFuture()} style={{ color: C.sub }}>ניקוי נתונים בתאריכים עתידיים</Btn>
