@@ -49,6 +49,16 @@ const a2 = applyCharge(a1.rec, c2, NOW);
 check("חיוב שני מאריך ל-paidUntil שלו ולא מוסיף חודש משלנו", a2.rec.paidUntil === "2026-12-16" && a2.rec.count === 2);
 const cOld = parseCharge({ ...GOOD, rowId: "r0", chargedAt: "2026-09-12", paidUntil: "2026-10-16" }).c;
 check("חיוב ישן שמגיע באיחור אינו מקצר", applyCharge(a2.rec, cOld, NOW).rec.paidUntil === "2026-12-16");
+// v9.04: ביטול וחידוש באותו יום. הוראה חדשה מחזירה את המנוי, ודיווח מאוחר של ההוראה שבוטלה לא.
+{
+  const base = { ...a2.rec, recurringId: "111", cancelledAt: "2026-11-20", cancelledBy: "טלי" };
+  const sameNew = parseCharge({ ...GOOD, rowId: "rS1", chargedAt: "2026-11-20", paidUntil: "2026-12-30", recurringId: 222 }).c;
+  check("חידוש באותו יום, הוראה חדשה: הביטול נמחק", !applyCharge(base, sameNew, NOW).rec.cancelledAt);
+  const sameOld = parseCharge({ ...GOOD, rowId: "rS2", chargedAt: "2026-11-20", paidUntil: "2026-12-30", recurringId: 111 }).c;
+  check("באותו יום, אותה הוראה שבוטלה: הביטול נשאר", applyCharge(base, sameOld, NOW).rec.cancelledAt === "2026-11-20");
+  const sameNoId = parseCharge({ ...GOOD, rowId: "rS3", chargedAt: "2026-11-20", paidUntil: "2026-12-30", recurringId: null }).c;
+  check("באותו יום בלי מספר הוראה: הביטול נשאר", applyCharge(base, sameNoId, NOW).rec.cancelledAt === "2026-11-20");
+}
 const cancelled = { ...a2.rec, cancelledAt: "2026-11-20", cancelledBy: "טלי" };
 const c3 = parseCharge({ ...GOOD, rowId: "r3", chargedAt: "2026-12-01", paidUntil: "2027-01-05" }).c;
 check("חיוב אחרי ביטול הוא הרשמה מחדש, והביטול יורד", !applyCharge(cancelled, c3, NOW).rec.cancelledAt);
