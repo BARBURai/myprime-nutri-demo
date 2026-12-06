@@ -179,6 +179,28 @@ const record = (device, name, ok, detail, skip) => {
 
 const CHECKS = [
   {
+    // v9.03: אחרי שבוע 10, "אחרי 10 השבועות" לסמארט ולמנויות, ו"שלב הליווי הסתיים" ל-360 בלי מנוי.
+    name: "אחרי שבוע 10: הנוסח לפי המסלול והמנוי",
+    async run(browser, device) {
+      const bad = [];
+      const end = new Date(Date.parse(TODAY + "T00:00:00Z") + 60 * 86400000).toISOString().slice(0, 10);
+      const cases = [
+        ["360 בלי מנוי", { cont: { track: "360", end } }, "שלב הליווי הסתיים"],
+        ["סמארט", { cont: { track: "smart", end } }, "אחרי 10 השבועות"],
+        ["360 עם מנוי", { cont: null, sub: { until: end, plan: "monthly", next: end, cancelled: "" } }, "אחרי 10 השבועות"],
+      ];
+      for (const [label, extra, want] of cases) {
+        const { context, page } = await openApp(browser, device, { day: 80, accessExtra: extra });
+        await page.waitForTimeout(800);
+        const body = await page.locator("body").innerText().catch(() => "");
+        const other = want === "אחרי 10 השבועות" ? "שלב הליווי הסתיים" : "אחרי 10 השבועות";
+        if (!body.includes(want) || body.includes(other)) bad.push(`${label}: חסר "${want}" או מופיע "${other}"`);
+        await context.close();
+      }
+      return { ok: !bad.length, detail: bad.length ? bad.join(" · ") : "360 ישן · סמארט ומנויה חדש" };
+    },
+  },
+  {
     // v8.99: "המנוי שלי" בפרופיל, וההפסקה מהאפליקציה. שני הצדדים: בלי מנוי אין שורה, חבילה בלי
     // כפתור, הפסקה שהצליחה, ושני כישלונות שמביאים את כפתור הוואטסאפ.
     name: "המנוי שלי בפרופיל: שורה, פרטים, הפסקה, שני כישלונות וחיוב שנכשל",

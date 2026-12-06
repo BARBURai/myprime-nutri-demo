@@ -409,8 +409,21 @@ function ilDate(d) {
   return `${HE_DAYS_FULL[t.getUTCDay()]}, ${t.getUTCDate()} ב${HE_MONTHS[t.getUTCMonth()]}`;
 }
 
+// v9.03: אחרי שבוע 10, נשות סמארט ומנויות מקבלות "אחרי 10 השבועות", כי אין להן ליווי.
+// רון: "אחרי 10 השבועות לסמארט ולמנויות". 360 בלי מנוי נשארת עם הנוסח הישן.
+// נקרא מהמכשיר, ממה שהשער כתב בכניסה האחרונה (`myprime_cont`, `myprime_sub_info`).
+function afterTenLabel() {
+  try {
+    const sub = JSON.parse(localStorage.getItem("myprime_sub_info") || "null");
+    if (sub && sub.until) return "אחרי 10 השבועות";
+    const c = JSON.parse(localStorage.getItem("myprime_cont") || "null");
+    if (c && c.track === "smart") return "אחרי 10 השבועות";
+  } catch (e) {}
+  return "שלב הליווי הסתיים";
+}
+
 function phaseLabel(week, dow) {
-  if (week > 10) return "שלב הליווי הסתיים";
+  if (week > 10) return afterTenLabel();
   return `שבוע ${week}, יום ${dow === 0 ? 7 : dow}`;
 }
 
@@ -768,7 +781,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-const VERSION = "9.02";
+const VERSION = "9.03";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
