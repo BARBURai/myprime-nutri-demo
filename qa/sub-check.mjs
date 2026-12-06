@@ -100,6 +100,7 @@ function fakeDeps(opt = {}) {
     loadEmailOld: async () => ({}),
     tag: async (phone, on) => { st.tags.push([phone, on]); return opt.tag || "ok"; },
     notify: async (phone, kind, until) => { st.notes = st.notes || []; st.notes.push([phone, kind, until]); return opt.notify || "ok"; },
+    reactivate: async (phone, plan) => { st.renew = st.renew || []; st.renew.push([phone, plan]); return opt.renew || "ok"; },
     mail: async (s, h) => { st.mails.push(s); },
     log: async (em, e) => { st.logs.push([em, e.field]); },
     bump: async () => { st.bumps++; },
@@ -118,6 +119,24 @@ r = await handleCharge({ ...GOOD, email: "reg@x.com" }, d, NOW);
 check("אותו rowId שוב: 200, dup", r.status === 200 && r.json.dup && d.st.tags.length === 0);
 r = await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "r2", chargedAt: "2026-11-12", paidUntil: "2026-12-16" }, d, NOW);
 check("חיוב חודשי: מאריך, ושום תגית לא נקראת", r.json.paidUntil === "2026-12-16" && d.st.tags.length === 0);
+
+// v9.05: חידוש אחרי ביטול, באותו יום, מחזיר את המנוי ומפעיל מחדש את התגיות במניצ'ט.
+{
+  const dd = fakeDeps();
+  await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "first-1", chargedAt: "2026-11-20", paidUntil: "2026-12-30" }, dd, NOW);
+  check("חיוב ראשון רגיל: אין חידוש", !(dd.st.renew || []).length);
+  const rec0 = JSON.parse(dd.st.hash[SUB_HASH]["reg@x.com"]); rec0.cancelledAt = "2026-11-20"; dd.st.hash[SUB_HASH]["reg@x.com"] = JSON.stringify(rec0);
+  const rr = await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "first-2", chargedAt: "2026-11-20", paidUntil: "2026-12-30", recurringId: null }, dd, NOW);
+  const rec1 = JSON.parse(dd.st.hash[SUB_HASH]["reg@x.com"]);
+  check("חידוש באותו יום: הביטול נמחק", rr.status === 200 && !rec1.cancelledAt);
+  check("חידוש: התגיות במניצ'ט מופעלות מחדש, פעם אחת, לפי המסלול", (dd.st.renew || []).length === 1 && dd.st.renew[0][1] === "monthly");
+  check("וחידוש נרשם ביומן", dd.st.logs.some((l) => l[1] === "sub_renew"));
+  const dd2 = fakeDeps({ renew: "failed" });
+  await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "first-1", chargedAt: "2026-11-20", paidUntil: "2026-12-30" }, dd2, NOW);
+  const rc = JSON.parse(dd2.st.hash[SUB_HASH]["reg@x.com"]); rc.cancelledAt = "2026-11-20"; dd2.st.hash[SUB_HASH]["reg@x.com"] = JSON.stringify(rc);
+  const r2b = await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "first-2", chargedAt: "2026-11-20", paidUntil: "2026-12-30", recurringId: null }, dd2, NOW);
+  check("מניצ'ט נכשל בחידוש: החיוב עדיין 200 ורון מקבל מייל", r2b.status === 200 && dd2.st.mails.some((m) => /מניצ/.test(m)));
+}
 
 d = fakeDeps();
 r = await handleCharge({ ...GOOD, email: "other@gmail.com" }, d, NOW);

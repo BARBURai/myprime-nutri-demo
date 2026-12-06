@@ -142,7 +142,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "9.04";
+const ADMIN_VERSION = "9.05";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -623,6 +623,21 @@ function subDeps(RU, RT, by) {
         if (!f.ok) return "failed";
         await mc("/fb/subscriber/removeTagByName", { subscriber_id: sub.id, tag_name });
         const a = await mc("/fb/subscriber/addTagByName", { subscriber_id: sub.id, tag_name });
+        return a.ok ? "ok" : "failed";
+      } catch (e) { return "failed"; }
+    },
+    // v9.05: חידוש אחרי ביטול. "בוטל" יורדת, ותגית המסלול יורדת ונוספת מחדש כדי שהודעת
+    // ההפעלה במניצ'ט תירה. מסלול: monthly או half.
+    reactivate: async (phone, plan) => {
+      if (!process.env.MANYCHAT_TOKEN) return "off";
+      let sub;
+      try { sub = await mcFind(phone); } catch (e) { return "failed"; }
+      if (!sub) return "not_found";
+      const id = plan === "half" ? SUB_PLAN_TAG_IDS[1] : SUB_PLAN_TAG_IDS[0];
+      try {
+        await mc("/fb/subscriber/removeTagByName", { subscriber_id: sub.id, tag_name: SUB_CANCEL_TAG });
+        await mc("/fb/subscriber/removeTag", { subscriber_id: sub.id, tag_id: id });
+        const a = await mc("/fb/subscriber/addTag", { subscriber_id: sub.id, tag_id: id });
         return a.ok ? "ok" : "failed";
       } catch (e) { return "failed"; }
     },

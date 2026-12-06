@@ -2130,6 +2130,7 @@ function render(){
       if(L.field === "sub" && L.plan !== "half" && L.next) return pre + (Number(L.n) === 1 ? 'קנתה מנוי חודשי' : 'חיוב חודשי מספר '+esc(L.n)+' עבר')+' · החיוב הבא ב-'+esc(il(L.next));
       if(L.field === "sub") return pre + (L.plan === "half" ? 'קנתה חבילת חצי שנה' : 'חיוב במנוי החודשי'+(L.n?' מספר '+esc(L.n):''))+' · גישה עד '+esc(il(L.to));
       if(L.field === "sub_cancel") return pre + (L.src === "cardcom" ? 'המנוי בוטל בקארדקום' : L.src === "app" ? 'ביטלה את המנוי מהאפליקציה' : 'ביטלה את המנוי מהמסך')+' · פתוח עד '+esc(il(L.to));
+      if(L.field === "sub_renew") return pre + (L.res === "ok" ? 'חידשה אחרי ביטול · נשלחה אליה הודעת הפעלה בוואטסאפ' : 'חידשה אחרי ביטול · הודעת ההפעלה בוואטסאפ לא נשלחה: '+(L.res === "not_found" ? 'לא נמצאה במניצ\'ט' : 'מניצ\'ט לא ענה'));
       if(L.field === "sub_tell") { var wt = L.kind === "decline" ? 'הודעת חיוב שנכשל' : 'הודעת ביטול'; return pre + (L.res === "ok" ? 'נשלחה אליה '+wt+' בוואטסאפ' : (L.kind === "decline" ? 'הודעת החיוב שנכשל' : 'הודעת הביטול')+' בוואטסאפ לא נשלחה: '+(L.res === "not_found" ? 'לא נמצאה במניצ\'ט' : 'מניצ\'ט לא ענה')); }
       if(L.field === "sub_selffail") return pre + 'ניסיון ביטול מהאפליקציה נכשל';
       if(L.field === "sub_decline") return pre + 'חיוב במנוי החודשי נכשל · גישה עד '+esc(il(L.to));

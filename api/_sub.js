@@ -219,6 +219,7 @@ const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (ch) => ({ "&":
 //   tag(phone, on)           "ok" | "not_found" | "failed" | "off"
 //   mail(subject, html)      מייל לרון. לעולם אינו מכשיל את החיוב
 //   log(email, entry)        שורה ביומן השינויים של הכרטיס
+//   reactivate(phone, plan)  v9.05, חידוש אחרי ביטול: "ok" | "not_found" | "failed" | "off"
 //   bump()                   מסכים פתוחים מתעדכנים
 //
 // **200 רק אחרי שהשינוי נשמר.** כל תשובה אחרת אומרת לדף התשלום לנסות שוב בסבב הבא.
@@ -250,6 +251,14 @@ export async function handleCharge(body, deps, nowIso) {
     // v8.99: גם מתי החיוב הבא, לשורה ביומן. בחבילה אין חיוב הבא.
     const next = recPlan(rec) === "half" ? "" : (DATE_RE.test(String(rec.lastCharge || "")) ? addMonthIso(rec.lastCharge) : "");
     try { await deps.log(who.email, { field: "sub", to: rec.paidUntil, n: rec.count, plan: recPlan(rec), next }); } catch (e) {}
+    // v9.05: חידוש אחרי ביטול, לפני שהגישה נגמרה. תגית המסלול עדיין עליה, ולכן ההוספה בדף
+    // התשלום לא מפעילה את הודעת ההפעלה. כאן מסירים את "בוטל", ומסירים ומוסיפים את תגית המסלול.
+    if (prev && prev.cancelledAt && !rec.cancelledAt && deps.reactivate) {
+      let t = "failed";
+      try { t = await deps.reactivate(rec.phone, recPlan(rec)); } catch (e) {}
+      if (t !== "off") { try { await deps.log(who.email, { field: "sub_renew", res: t, by: "מערכת" }); } catch (e) {} }
+      if (t === "failed" || t === "not_found") notes.push("חידוש אחרי ביטול: תגיות המנוי במניצ'ט לא עודכנו (" + (t === "not_found" ? "לא נמצאה לפי הטלפון" : "מניצ'ט לא ענה") + "), ולכן לא יצאה הודעת ההפעלה.");
+    }
     // **את התגית מוסיף דף התשלום, v8.96.** כאן רק מסמנים שהיא קיימת, כדי שהסריקה תוריד אותה
     // ביום שהגישה נגמרת.
     if (!rec.tagged) {
