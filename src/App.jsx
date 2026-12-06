@@ -768,7 +768,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-const VERSION = "9.01";
+const VERSION = "9.02";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
@@ -6171,8 +6171,8 @@ function SubCard({ gateEmail }) {
         <a data-sub-declwa href={`https://wa.me/${SUB_WA}?text=${encodeURIComponent(waDecl)}`} target="_blank" rel="noopener" style={{ display: "inline-block", marginTop: 10, fontSize: 14.5, fontWeight: 600, color: C.brandD, border: `1px solid ${C.line}`, background: C.panel, borderRadius: 10, padding: "7px 12px", textDecoration: "none" }}>כתיבה אלינו בוואטסאפ</a>
       )}
       {more && (
-        <div onClick={() => setMore(false)} style={{ position: "fixed", inset: 0, background: "rgba(58,43,48,0.5)", display: "flex", alignItems: "flex-end", zIndex: 60, fontFamily: fontStack, direction: "rtl" }}>
-          <div data-sub-sheet role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} style={{ background: C.panel, borderRadius: "22px 22px 0 0", padding: "22px 20px calc(26px + env(safe-area-inset-bottom))", width: "100%", boxSizing: "border-box" }}>
+        <div onClick={() => setMore(false)} style={{ position: "fixed", inset: 0, background: "rgba(58,43,48,0.5)", display: "flex", alignItems: "flex-end", justifyContent: "center", zIndex: 60, fontFamily: fontStack, direction: "rtl" }}>
+          <div data-sub-sheet role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} style={{ background: C.panel, borderRadius: "22px 22px 0 0", padding: "22px 20px calc(26px + env(safe-area-inset-bottom))", width: "100%", maxWidth: 390, boxSizing: "border-box" }}>
             <div style={{ fontSize: 19, fontWeight: 700, color: C.ink }}>המנוי שלי</div>
             <div style={{ fontSize: 15.5, color: C.ink, marginTop: 14, lineHeight: 1.7 }}>
               {declined ? "מנוי חודשי." : "מנוי חודשי, פעיל."}

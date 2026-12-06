@@ -206,6 +206,10 @@ const CHECKS = [
         // v9.01: אין כפתור בשורה. "לפרטים" פותח חלון, ומשם קישור קטן להפסקה.
         if (await page.locator("[data-sub-stop]").count()) bad.push("כפתור הפסקה גלוי בלי לפתוח פרטים");
         await page.locator("[data-sub-more]").click(); await page.waitForTimeout(300);
+        // v9.02: במחשב החלון ברוחב האפליקציה ולא ברוחב כל הדפדפן.
+        { const sb = await page.locator("[data-sub-sheet]").boundingBox(), fb = await page.locator(".phone-frame").boundingBox();
+          if (!sb || !fb || sb.width > fb.width + 1 || Math.abs((sb.x + sb.width / 2) - (fb.x + fb.width / 2)) > 2) bad.push(`חלון הפרטים ברוחב ${sb && Math.round(sb.width)} ולא ${fb && Math.round(fb.width)}`); }
+        if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/sub-sheet-${device.name.length}.png` });
         const st = await page.locator("[data-sub-sheet]").innerText().catch(() => "");
         if (!st.includes("מנוי חודשי, פעיל.") || !st.includes(`החיוב הבא: ${dmy(endIn(25))}`) || !st.includes("הגישה שלך פתוחה כל עוד המנוי פעיל.") || !st.includes("סגירה")) bad.push("פרטים: " + st);
         await page.locator("[data-sub-stop]").click(); await page.waitForTimeout(300);
