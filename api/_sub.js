@@ -182,7 +182,9 @@ export function applyCharge(prev, c, nowIso) {
   // v9.04: גם באותו יום, כשהחיוב בא מהוראת קבע אחרת מזו שבוטלה. רון ביטל וחידש באותו יום,
   // והתאריך לבדו (בלי שעה) השאיר את המנוי "בוטל" בזמן שהוראה חדשה גובה.
   const prevRec = prev && prev.recurringId ? String(prev.recurringId) : "";
-  const newOrder = !!(c.recurringId && prevRec && c.recurringId !== prevRec);
+  // והחיוב הראשון של מנוי חדש מגיע בלי recurringId (דף התשלום פותח את ההוראה אחריו), עם
+  // rowId שמתחיל ב-"first-". חיוב ראשון אחרי ביטול הוא תמיד מנוי חדש.
+  const newOrder = /^first-/.test(c.rowId) || !!(c.recurringId && prevRec && c.recurringId !== prevRec);
   if (rec.cancelledAt && (c.chargedAt > rec.cancelledAt || (c.chargedAt === rec.cancelledAt && newOrder))) { delete rec.cancelledAt; delete rec.cancelledBy; delete rec.cancelTagged; delete rec.graceUntil; }
   // וחיוב שעבר אחרי חיוב שנכשל: הכרטיס עבר, ואין יותר מה להציג.
   if (rec.declinedAt && c.chargedAt >= rec.declinedAt) { delete rec.declinedAt; delete rec.declinedStatus; delete rec.declineTold; }

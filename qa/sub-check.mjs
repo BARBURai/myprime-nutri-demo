@@ -58,6 +58,9 @@ check("חיוב ישן שמגיע באיחור אינו מקצר", applyCharge(a
   check("באותו יום, אותה הוראה שבוטלה: הביטול נשאר", applyCharge(base, sameOld, NOW).rec.cancelledAt === "2026-11-20");
   const sameNoId = parseCharge({ ...GOOD, rowId: "rS3", chargedAt: "2026-11-20", paidUntil: "2026-12-30", recurringId: null }).c;
   check("באותו יום בלי מספר הוראה: הביטול נשאר", applyCharge(base, sameNoId, NOW).rec.cancelledAt === "2026-11-20");
+  // כך מגיע בפועל: החיוב הראשון של מנוי חדש, בלי recurringId ועם rowId "first-<הזמנה>".
+  const sameFirst = parseCharge({ ...GOOD, rowId: "first-98765", chargedAt: "2026-11-20", paidUntil: "2026-12-30", recurringId: null, paymentNum: 1 }).c;
+  check("באותו יום, חיוב ראשון של מנוי חדש (first-, בלי מספר הוראה): הביטול נמחק", !applyCharge(base, sameFirst, NOW).rec.cancelledAt);
 }
 const cancelled = { ...a2.rec, cancelledAt: "2026-11-20", cancelledBy: "טלי" };
 const c3 = parseCharge({ ...GOOD, rowId: "r3", chargedAt: "2026-12-01", paidUntil: "2027-01-05" }).c;
