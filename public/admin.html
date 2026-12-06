@@ -860,6 +860,19 @@ function attachUsage(w){
   w.mcHist = s.state === "ok" ? (s.h || []) : [];
 }
 
+// **v9.01: השורות הישנות של היומן, רק בלחיצה.** היומן בכרטיס שומר 20 אחרונות (ו-100 ממניצ'ט),
+// ומה שלפניהן יושב ב-`logold:<מייל>`. נשמר עד שהדף נטען מחדש.
+var OLDLOG = {};
+function logOldLoad(email){
+  if(OLDLOG[email] && OLDLOG[email].state === "loading") return;
+  OLDLOG[email] = { state:"loading" };
+  render();
+  fetch("/api/admin?key="+encodeURIComponent(KEY)+"&logold="+encodeURIComponent(email))
+    .then(function(r){ return r.json(); })
+    .then(function(d){ OLDLOG[email] = (d && d.ok) ? { state:"ok", log:Array.isArray(d.log) ? d.log : [] } : { state:"failed" }; render(); })
+    .catch(function(){ OLDLOG[email] = { state:"failed" }; render(); });
+}
+
 // **v8.65: התשלומים שלה בקארדקום, רק כשהלשונית נפתחת.** נשמר עד שהדף נטען מחדש, ותקלה
 // מנוסה שוב בכניסה הבאה ללשונית אחרי 15 שניות.
 // **v8.67: נפתח על 120 יום, ושנה אחורה רק בכפתור.** דף התשלום מדד 365 יום ב-27 שניות, ואחת
@@ -1991,7 +2004,7 @@ function render(){
       var how = s.cancelSrc === "app" ? 'מהאפליקציה' : s.cancelSrc === "cardcom" || s.cancelledBy === "קארדקום" ? 'בקארדקום' : 'מהמסך'+(s.cancelledBy ? ', '+s.cancelledBy : '');
       return 'בוטל ב-'+il(s.cancelledAt)+' '+how+' · פתוח עד '+il(s.paidUntil);
     }
-    if (s.declinedAt) return 'חיוב נכשל ב-'+il(s.declinedAt)+' · פתוח עד '+il(s.paidUntil);
+    if (s.declinedAt) return 'החיוב של '+il(String(s.declinedAt).slice(0,10))+' לא עבר · הגישה תיסגר ב-'+il(s.paidUntil)+' אם החיוב לא יעבור עד אז';
     return 'פעיל'+(s.nextCharge ? ' · החיוב הבא ב-'+il(s.nextCharge) : '');
   }
   function subBox(w){
@@ -2087,8 +2100,19 @@ function render(){
     if(L.field === "buy") return L.to === "360" ? 'קנתה 360' : 'קנתה סמארט';
     return null;
   }
+  // v9.01: כפתור לשורות הישנות, רק כשהיומן מלא ויכול להיות שיש לפניו עוד.
+  function logOldBtn(w){
+    var full = (w.log||[]).length >= 20 || (w.mcHist||[]).length >= 100;
+    var s = (typeof OLDLOG !== "undefined") ? OLDLOG[w.email] : null;
+    if(s && s.state === "ok") return s.log.length ? '' : '<div class="note">אין שורות ישנות יותר.</div>';
+    if(s && s.state === "loading") return '<div class="note">טוען שורות ישנות...</div>';
+    if(!full && !(s && s.state === "failed")) return '';
+    return (s && s.state === "failed" ? '<div class="note">השורות הישנות לא נטענו. אפשר לנסות שוב.</div>' : '')+
+      '<div class="control"><button class="btn sm" data-logold="'+esc(w.email)+'">הצגת שורות ישנות</button></div>';
+  }
   function logLines(w){
-    var all = (w.log||[]).concat((w.mcHist||[]).map(function(L){ var o={}; for(var k in L) o[k]=L[k]; o.by = L.by || "מניצ'ט"; o.hist = 1; return o; }));
+    var old = (typeof OLDLOG !== "undefined" && OLDLOG[w.email] && OLDLOG[w.email].state === "ok") ? OLDLOG[w.email].log : [];
+    var all = (w.log||[]).concat(old.filter(function(L){ return !L.hist; })).concat((w.mcHist||[]).concat(old.filter(function(L){ return L.hist; })).map(function(L){ var o={}; for(var k in L) o[k]=L[k]; o.by = L.by || "מניצ'ט"; o.hist = 1; return o; }));
     all.sort(function(a,b){ return String(b.at||"").localeCompare(String(a.at||"")); });
     if(!all.length) return '<div class="empty">עוד לא נעשה כאן שום שינוי.</div>';
     return '<div class="log">'+all.map(function(L){
@@ -2117,7 +2141,7 @@ function render(){
       if(L.field === "start") return pre + (L.to ? 'העבירה אותה למחזור של '+il(L.to)+(L.from?' (הייתה ב-'+il(L.from)+')':'') : 'החזירה את תאריך ההתחלה לערך שבגיליון'+(L.from?' (היה '+il(L.from)+')':''));
       if(L.field === "group") return pre + (L.to ? 'שינתה את הקבוצה מ-'+(L.from?esc(L.from):"ללא קבוצה")+' ל-'+esc(L.to) : 'החזירה את הקבוצה לערך שבגיליון'+(L.from?' (הייתה '+esc(L.from)+')':''));
       return pre + (L.to ? 'שינתה את תאריך הגישה מ-'+(L.from?il(L.from):"לא ידוע")+' ל-'+il(L.to) : 'החזירה את תאריך הגישה לערך שבגיליון'+(L.from?' (היה '+il(L.from)+')':''));
-    }).join('<br>')+'</div>';
+    }).join('<br>')+'</div>'+logOldBtn(w);
   }
 
   function tabInfo(w){
@@ -2731,6 +2755,7 @@ function render(){
   app.querySelectorAll("[data-fclear]").forEach(function(el){ el.onclick=function(){
     APP = "new"; PROG = ""; COHORT = ""; GROUP = ""; SEL = ""; EDITING = ""; render(); }; });
   app.querySelectorAll("[data-payyear]").forEach(function(el){ el.onclick=function(){ payYear(el.getAttribute("data-payyear")); }; });
+  app.querySelectorAll("[data-logold]").forEach(function(el){ el.onclick=function(){ logOldLoad(el.getAttribute("data-logold")); }; });
   app.querySelectorAll("[data-c]").forEach(function(el){ el.onclick=function(){ SHOWCANCELLED=!SHOWCANCELLED; render(); }; });
   app.querySelectorAll("[data-v]").forEach(function(el){ el.onclick=function(){
     var v=el.getAttribute("data-v"); VIEW = (VIEW===v ? "" : v); MISSING=false; SEL=""; EDITING=""; FROMQ=false;

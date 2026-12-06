@@ -107,7 +107,7 @@ const mod = new Function("return (function(){" + helpers + grab("stateBox") + gr
   const stamp = () => "03.12.2026 10:00";
   const mcHistText = () => ""; const freezeLogText = () => ""; const freezeEndText = () => "";
   `;
-  const logLines = new Function("return (function(){" + lh + grab("logLines") + "return logLines; })()")();
+  const logLines = new Function("return (function(){" + lh + grab("logOldBtn") + grab("logLines") + "return logLines; })()")();
   const one = (L) => logLines({ log: [{ at: "2026-12-03T10:00:00Z", ...L }] });
   const has = (L, t) => one(L).includes(t);
   console.log("\nv8.99: שורות היומן של המנוי");
@@ -249,7 +249,7 @@ console.log("\nשורה לכל דבר שיש לה, v8.29");
   check("בוטל מהאפליקציה", sb({ status: "cancelled", paidUntil: "2026-11-01", cancelledAt: "2026-10-20", cancelSrc: "app" }).includes("<b>בוטל ב-20.10.2026 מהאפליקציה · פתוח עד 01.11.2026</b>"));
   check("בוטל מהמסך, עם השם", sb({ status: "cancelled", paidUntil: "2026-11-01", cancelledAt: "2026-10-20", cancelSrc: "admin", cancelledBy: "טלי" }).includes("<b>בוטל ב-20.10.2026 מהמסך, טלי · פתוח עד 01.11.2026</b>"));
   check("בוטל בקארדקום", sb({ status: "cancelled", paidUntil: "2026-11-01", cancelledAt: "2026-10-20", cancelSrc: "cardcom", cancelledBy: "קארדקום" }).includes("<b>בוטל ב-20.10.2026 בקארדקום · פתוח עד 01.11.2026</b>"));
-  check("חיוב נכשל", sb({ status: "active", paidUntil: "2026-11-16", declinedAt: "2026-11-01" }).includes("<b>חיוב נכשל ב-01.11.2026 · פתוח עד 16.11.2026</b>"));
+  check("חיוב נכשל", sb({ status: "active", paidUntil: "2026-11-16", declinedAt: "2026-11-01" }).includes("<b>החיוב של 01.11.2026 לא עבר · הגישה תיסגר ב-16.11.2026 אם החיוב לא יעבור עד אז</b>"));
   check("חבילת חצי שנה", sb({ status: "active", plan: "half", paidUntil: "2027-04-01" }).includes("<span>חבילת חצי שנה</span><b>פעילה עד 01.04.2027</b>"));
   check("מנוי שהסתיים", sb({ status: "ended", paidUntil: "2026-11-16", endedAt: "2026-11-17" }).includes("<b>הסתיים ב-17.11.2026</b>"));
   check("הקפאה עם תאריך חזרה", mod.stateBox({ start: "2026-09-06", frozen: true, freeze: { back: "2026-11-01" }, state: { allowed: false, reason: "frozen", product: "360" } }).includes("<b>בהקפאה, חוזרת 01.11.2026</b>"));

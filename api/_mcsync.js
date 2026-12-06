@@ -15,6 +15,7 @@
 //   mc:shadow:<תאריך>  same · diff · onlySheet · onlyMc
 //   mc:diffs     200 הפערים האחרונים, לבדיקה
 
+import { capLog, LOG_OLD } from "./_logarch.js";
 import { findCol, parseDateToSunday, ymd, slimCells, SHEET_COLS, canonStart } from "./_sheet.js";
 
 export const MC_ROWS = "mc:rows";
@@ -306,8 +307,9 @@ export const isCancelProcTag = (t) => aliasKey(t) === aliasKey("ביטול בת�
 export async function clearCancelProc(RU, RT, email, now = Date.now()) {
   const cur = parseJson(await rpost(RU, RT, ["HGET", "admin:overrides", email]), null);
   if (!cur || cur.blocked !== "1") return false;
-  const log = Array.isArray(cur.log) ? cur.log.slice(0, 19) : [];
-  log.unshift({ at: new Date(now).toISOString(), by: "מניצ'ט", field: "mc:cancelproc", from: "1", to: "" });
+  const all = Array.isArray(cur.log) ? cur.log.slice() : [];
+  all.unshift({ at: new Date(now).toISOString(), by: "מניצ'ט", field: "mc:cancelproc", from: "1", to: "" });
+  const log = await capLog((c) => rpost(RU, RT, c), email, all);
   await rpost(RU, RT, ["HSET", "admin:overrides", email, JSON.stringify({ ...cur, blocked: "", log })]);
   return true;
 }
@@ -373,7 +375,14 @@ export async function histAdd(rpost, email, entries, now = Date.now()) {
   const at = new Date(now).toISOString();
   const fresh = entries.filter((e) => !(e.order && list.some((x) => x.order === e.order && x.field === e.field)));
   if (!fresh.length) return 0;
-  const next = fresh.map((e) => ({ at, ...e })).concat(list).slice(0, HIST_MAX);
+  const all = fresh.map((e) => ({ at, ...e })).concat(list);
+  const next = all.slice(0, HIST_MAX);
+  // v9.01: מה שיוצא מ-100 השורות עובר ליומן הישן ולא נמחק, מסומן `hist` כדי שהמסך יקרא אותו
+  // כשורה ממניצ'ט. תקלה בו אינה מכשילה את הכתיבה.
+  const dropped = all.slice(HIST_MAX);
+  if (dropped.length) {
+    try { await rpost(["RPUSH", LOG_OLD + email, ...dropped.reverse().map((e) => JSON.stringify({ ...e, hist: 1 }))]); } catch (e) {}
+  }
   await rpost(["HSET", HIST_KEY, email, JSON.stringify(next)]);
   return fresh.length;
 }

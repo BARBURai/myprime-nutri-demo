@@ -18,6 +18,7 @@
 // GET  /api/admin?key=<ADMIN_KEY>              -> { ok, women[], headers, today }
 // POST /api/admin?key=<ADMIN_KEY>              -> { email, until, by }   ("" clears it)
 
+import { capLog, LOG_OLD } from "./_logarch.js";
 import { gzipSync } from "node:zlib";
 import webpush from "web-push";
 import { decideAccess } from "./_product.js";
@@ -141,7 +142,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "9.00";
+const ADMIN_VERSION = "9.01";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -394,7 +395,7 @@ export async function freezeSweep({ RU, RT, today, at, writeMc, untag }) {
     fresh.freeze = { ...fresh.freeze, ended: today, endedBy: "מערכת" };
     const log = Array.isArray(fresh.log) ? fresh.log : [];
     log.unshift({ at, by: "מערכת", field: "freezeEnd", from: fz.from || "", to: fz.back + "|" + fz.week, tag: tagOff ? "1" : "" });
-    fresh.log = log.slice(0, 20);
+    fresh.log = await capLog((c) => redisPost(RU, RT, c), email, log);
     await redis(RU, RT, "HSET", "admin:overrides", email, JSON.stringify(fresh));
     out.ended.push(email);
   }
@@ -457,7 +458,7 @@ async function whoIs(key, RU, RT) {
 const MOVE_HASHES = ["admin:overrides", "admin:seen", "admin:usage", SUB_HASH];
 // v8.62: מה שהשער והמשרד קוראים לפי המייל, ושאסור לדרוס אצל הכתובת החדשה.
 const MOVE_HASHES_NX = [REF_BONUS, REF_MINE, REF_CREDIT, REF_BY, PROMO_NOV26, PROMO360_KEY, PROMO360_START, "notes:replies", "notes:pending"];
-const MOVE_KEYS_NX = ["notes:", "bk:hist:", "ai:photos:", "bkmail:"];
+const MOVE_KEYS_NX = ["notes:", "bk:hist:", "ai:photos:", "bkmail:", LOG_OLD];
 async function moveRecords(RU, RT, from, to) {
   const moved = [], kept = [];
   for (const h of MOVE_HASHES) {
@@ -630,9 +631,9 @@ function subDeps(RU, RT, by) {
       let cur = {};
       const old = await redis(RU, RT, "HGET", "admin:overrides", email);
       if (old) cur = JSON.parse(old) || {};
-      const log = Array.isArray(cur.log) ? cur.log.slice(0, 19) : [];
+      const log = Array.isArray(cur.log) ? cur.log.slice() : [];
       log.unshift({ at: new Date().toISOString(), by, ...entry });
-      cur.log = log.slice(0, 20);
+      cur.log = await capLog((c) => redisPost(RU, RT, c), email, log);
       await redisPost(RU, RT, ["HSET", "admin:overrides", email, JSON.stringify(cur)]);
     },
     bump: () => bumpRev(RU, RT),
@@ -1086,9 +1087,9 @@ export default async function handler(req, res) {
           let cur = {};
           const old = await redis(RU, RT, "HGET", "admin:overrides", email);
           if (old) cur = JSON.parse(old) || {};
-          const log = Array.isArray(cur.log) ? cur.log.slice(0, 19) : [];
+          const log = Array.isArray(cur.log) ? cur.log.slice() : [];
           log.unshift({ at: new Date().toISOString(), by, ...entry });
-          cur.log = log.slice(0, 20);
+          cur.log = await capLog((c) => redisPost(RU, RT, c), email, log);
           await redisPost(RU, RT, ["HSET", "admin:overrides", email, JSON.stringify(cur)]);
         };
         try { await note(out.json.friend, { field: "refby", to: out.json.from }); await note(out.json.from, { field: "reffriend", to: out.json.friend }); } catch (e) {}
@@ -1282,6 +1283,18 @@ export default async function handler(req, res) {
       try { const h = JSON.parse((await redis(RU, RT, "HGET", HIST_KEY, em)) || "[]"); if (Array.isArray(h)) hist = h; } catch (e) {}
       return res.status(200).json({ ok: true, usage, hist });
     } catch (e) { return res.status(200).json({ ok: false, error: "usage_failed" }); }
+  }
+
+  // **v9.01: השורות הישנות של היומן, בלחיצה על "הצגת שורות ישנות".** ראה `api/_logarch.js`.
+  // לכל קוד של המשרד, קריאה בלבד. מוחזרות החדשה ראשונה.
+  if (req.method === "GET" && req.query.logold) {
+    const em = String(req.query.logold).trim().toLowerCase();
+    if (!RU || !RT) return res.status(200).json({ ok: false, error: "no_store" });
+    try {
+      const raw = await redisPost(RU, RT, ["LRANGE", LOG_OLD + em, "0", "-1"]);
+      const list = (Array.isArray(raw) ? raw : []).map((x) => { try { return JSON.parse(x); } catch (e) { return null; } }).filter(Boolean).reverse();
+      return res.status(200).json({ ok: true, log: list });
+    } catch (e) { return res.status(200).json({ ok: false, error: "logold_failed" }); }
   }
 
   // **v8.65: התשלומים שלה בקארדקום, כשלשונית "תשלומים" נפתחת.** ראה `api/_payments.js`.
@@ -1513,9 +1526,9 @@ JSON בלבד, בלי שום טקסט אחר:
       let cur = {};
       const old = await redis(RU, RT, "HGET", "admin:overrides", to);
       if (old) cur = JSON.parse(old) || {};
-      const log = Array.isArray(cur.log) ? cur.log.slice(0, 19) : [];
+      const log = Array.isArray(cur.log) ? cur.log.slice() : [];
       log.unshift({ at: rec.at, by, field: "fixemail", from: phone, to });
-      cur.log = log.slice(0, 20);
+      cur.log = await capLog((c) => redisPost(RU, RT, c), to, log);
       await redis(RU, RT, "HSET", "admin:overrides", to, JSON.stringify(cur));
       await bumpRev(RU, RT); // מסכים פתוחים אחרים יתעדכנו. v7.95.
     } catch (e) {}
@@ -1570,9 +1583,9 @@ JSON בלבד, בלי שום טקסט אחר:
       let cur = {};
       const old = await redis(RU, RT, "HGET", "admin:overrides", email);
       if (old) cur = JSON.parse(old) || {};
-      const log = Array.isArray(cur.log) ? cur.log.slice(0, 19) : [];
+      const log = Array.isArray(cur.log) ? cur.log.slice() : [];
       log.unshift({ at: rec.at, by, field: "added", to: start });
-      cur.log = log.slice(0, 20);
+      cur.log = await capLog((c) => redisPost(RU, RT, c), email, log);
       await redis(RU, RT, "HSET", "admin:overrides", email, JSON.stringify(cur));
       await bumpRev(RU, RT); // מסכים פתוחים אחרים יתעדכנו. v7.95.
     } catch (e) {}
@@ -1611,9 +1624,9 @@ JSON בלבד, בלי שום טקסט אחר:
       let cur = {};
       const old = await redis(RU, RT, "HGET", "admin:overrides", to);
       if (old) cur = JSON.parse(old) || {};
-      const log = Array.isArray(cur.log) ? cur.log.slice(0, 19) : [];
+      const log = Array.isArray(cur.log) ? cur.log.slice() : [];
       log.unshift({ at: new Date().toISOString(), by, field: "email", from, to, ...(kept.length ? { kept } : {}) });
-      cur.log = log.slice(0, 20);
+      cur.log = await capLog((c) => redisPost(RU, RT, c), to, log);
       await redis(RU, RT, "HSET", "admin:overrides", to, JSON.stringify(cur));
       await bumpRev(RU, RT); // מסכים פתוחים אחרים יתעדכנו. v7.95.
     } catch (e) {}
@@ -1812,7 +1825,7 @@ JSON בלבד, בלי שום טקסט אחר:
         } catch (e) { /* an unreadable sheet must not block the save */ }
       }
 
-      const log = Array.isArray(cur.log) ? cur.log.slice(0, 19) : [];
+      const log = Array.isArray(cur.log) ? cur.log.slice() : [];
       const at = new Date().toISOString();
       if (hasUntil) {
         log.unshift({ at, by, field: "until", from: cur.until || (sheetRow ? sheetRow.sheetEnd : "") || "", to: until });
@@ -1897,7 +1910,7 @@ JSON בלבד, בלי שום טקסט אחר:
         last: hasName ? last : (cur.last || ""),
         glow: hasGlow ? glow : (cur.glow || ""),
         glowFull: hasGlowFull ? glowFull : (cur.glowFull || ""),
-        by, at, log: log.slice(0, 20),
+        by, at, log: await capLog((c) => redisPost(RU, RT, c), email, log),
       });
       await redis(RU, RT, "HSET", "admin:overrides", email, rec);
       await bumpRev(RU, RT); // מסכים פתוחים אחרים יתעדכנו. v7.95.

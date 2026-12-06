@@ -1,3 +1,4 @@
+import { capLog } from "./_logarch.js";
 // חברה מביאה חברה. v8.39.
 //
 // **רון, 2 בנובמבר 2026:** אישת סמארט משתפת קישור אישי לדף המכירה. חברה שקונה דרכו מקבלת
@@ -150,9 +151,9 @@ export async function promo360Charge(body, rpost) {
   if (Number(await rpost(["HSETNX", PROMO360_KEY, email, JSON.stringify(rec)])) !== 1) return { status: 200, json: { ok: true, already: true } };
   try {
     const cur = parse(await rpost(["HGET", "admin:overrides", email])) || {};
-    const log = Array.isArray(cur.log) ? cur.log.slice(0, 19) : [];
+    const log = Array.isArray(cur.log) ? cur.log.slice() : [];
     log.unshift({ at: new Date().toISOString(), by: "מערכת", field: "bf26", to: rec.order });
-    await rpost(["HSET", "admin:overrides", email, JSON.stringify({ ...cur, bf26: rec, log: log.slice(0, 20) })]);
+    await rpost(["HSET", "admin:overrides", email, JSON.stringify({ ...cur, bf26: rec, log: await capLog(rpost, email, log) })]);
     return { status: 200, json: { ok: true, email, months: PROMO360_MONTHS } };
   } catch (e) {
     try { await rpost(["HDEL", PROMO360_KEY, email]); } catch (e2) {}

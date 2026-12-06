@@ -768,7 +768,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-const VERSION = "9.00";
+const VERSION = "9.01";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
@@ -6115,6 +6115,7 @@ function readSubInfo() {
 }
 function SubCard({ gateEmail }) {
   const [info, setInfo] = useState(readSubInfo);
+  const [more, setMore] = useState(false);
   const [ask, setAsk] = useState(false);
   const [busy, setBusy] = useState(false);
   const [fails, setFails] = useState(0);
@@ -6124,6 +6125,14 @@ function SubCard({ gateEmail }) {
   const until = dmy(info.until);
   // לפני הביטול, הגישה נשארת עד יום החיוב הבא (v8.98). אם אין, עד הסוף שידוע לנו.
   const endIfStop = dmy(info.next || info.until);
+  const active = !half && !info.cancelled;
+  // v9.01: חיוב שנכשל מוצג רק מהיום השמיני. רון: "יש דברים שנפתרים בין קארדקום לבין חברת
+  // האשראי תוך שבוע". **בלי תאריך סגירה.** לפני כן השורה נשארת "פעיל".
+  const declined = (() => {
+    if (!active || !/^\d{4}-\d{2}-\d{2}$/.test(String(info.declined || ""))) return false;
+    const d = new Date(info.declined + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + 7);
+    return TODAY >= d.toISOString().slice(0, 10);
+  })();
   const stop = async () => {
     if (busy) return;
     setBusy(true);
@@ -6143,17 +6152,37 @@ function SubCard({ gateEmail }) {
     } else setFails(n);
   };
   const waText = `היי, ניסיתי להפסיק את המנוי החודשי מהאפליקציה והביטול לא הצליח.\nהמייל שלי: ${gateEmail || ""}`;
+  const waDecl = `היי, החיוב החודשי במנוי שלי לא עבר.\nהמייל שלי: ${gateEmail || ""}`;
   const btn = { flex: 1, borderRadius: 12, padding: 11, fontSize: 15, fontWeight: 600, fontFamily: fontStack, cursor: "pointer" };
+  const nextLine = info.next && info.next >= TODAY ? dmy(info.next) : "";
   return (
     <div data-sub-card style={{ background: C.bg, borderRadius: 14, padding: 14, marginBottom: 8 }}>
-      <div style={{ fontSize: 16, fontWeight: 600, color: C.ink }}>{half ? "חבילת חצי שנה" : "המנוי שלי"}</div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+        <div style={{ fontSize: 16, fontWeight: 600, color: C.ink }}>{half ? "חבילת חצי שנה" : "המנוי שלי"}</div>
+        {active && <button data-sub-more onClick={() => setMore(true)} style={{ border: "none", background: "transparent", padding: 0, fontFamily: fontStack, fontSize: 14.5, fontWeight: 600, color: C.brandD, cursor: "pointer" }}>לפרטים ›</button>}
+      </div>
       <div data-sub-line style={{ fontSize: 14.5, color: C.sub, marginTop: 6, lineHeight: 1.55 }}>
         {half ? `פעילה עד ${until}. החבילה לא מתחדשת מעצמה.`
           : info.cancelled ? `המנוי בוטל. הגישה לאפליקציה פתוחה עד ${until}.`
-          : `מנוי חודשי${info.next && info.next >= TODAY ? ` · החיוב הבא ב-${dmy(info.next)}` : ""}`}
+          : declined ? "החיוב החודשי האחרון לא עבר. כדאי לבדוק מול חברת האשראי, ואפשר גם לכתוב לנו ונעזור."
+          : "מנוי חודשי · פעיל"}
       </div>
-      {!half && !info.cancelled && (
-        <button data-sub-stop onClick={() => { setAsk(true); }} style={{ ...btn, flex: "none", width: "100%", marginTop: 12, background: C.panel, color: C.ink, border: `1px solid ${C.line}` }}>הפסקת המנוי</button>
+      {declined && (
+        <a data-sub-declwa href={`https://wa.me/${SUB_WA}?text=${encodeURIComponent(waDecl)}`} target="_blank" rel="noopener" style={{ display: "inline-block", marginTop: 10, fontSize: 14.5, fontWeight: 600, color: C.brandD, border: `1px solid ${C.line}`, background: C.panel, borderRadius: 10, padding: "7px 12px", textDecoration: "none" }}>כתיבה אלינו בוואטסאפ</a>
+      )}
+      {more && (
+        <div onClick={() => setMore(false)} style={{ position: "fixed", inset: 0, background: "rgba(58,43,48,0.5)", display: "flex", alignItems: "flex-end", zIndex: 60, fontFamily: fontStack, direction: "rtl" }}>
+          <div data-sub-sheet role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} style={{ background: C.panel, borderRadius: "22px 22px 0 0", padding: "22px 20px calc(26px + env(safe-area-inset-bottom))", width: "100%", boxSizing: "border-box" }}>
+            <div style={{ fontSize: 19, fontWeight: 700, color: C.ink }}>המנוי שלי</div>
+            <div style={{ fontSize: 15.5, color: C.ink, marginTop: 14, lineHeight: 1.7 }}>
+              {declined ? "מנוי חודשי." : "מנוי חודשי, פעיל."}
+              {nextLine && <><br />החיוב הבא: {nextLine}</>}
+              <br />הגישה שלך פתוחה כל עוד המנוי פעיל.
+            </div>
+            <button onClick={() => setMore(false)} style={{ ...btn, flex: "none", width: "100%", marginTop: 18, background: C.brand, color: "#fff", border: "none" }}>סגירה</button>
+            <button data-sub-stop onClick={() => { setMore(false); setAsk(true); }} style={{ display: "block", margin: "14px auto 0", border: "none", background: "transparent", fontFamily: fontStack, fontSize: 14.5, color: C.ink, textDecoration: "underline", cursor: "pointer", padding: 6 }}>הפסקת המנוי</button>
+          </div>
+        </div>
       )}
       {ask && (
         <div onClick={() => { if (!busy) setAsk(false); }} style={{ position: "fixed", inset: 0, background: "rgba(58,43,48,0.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, zIndex: 60, fontFamily: fontStack, direction: "rtl" }}>
@@ -7822,7 +7851,7 @@ export default function App() {
           if (d.sub && d.sub.until) localStorage.setItem("myprime_sub_until", String(d.sub.until));
           else localStorage.removeItem("myprime_sub_until");
           // v8.99: השורה "המנוי שלי" בפרופיל. נכתב מחדש בכל כניסה ונמחק כשאין.
-          if (d.sub && d.sub.until) localStorage.setItem("myprime_sub_info", JSON.stringify({ until: String(d.sub.until), plan: d.sub.plan === "half" ? "half" : "monthly", next: String(d.sub.next || ""), cancelled: String(d.sub.cancelled || "") }));
+          if (d.sub && d.sub.until) localStorage.setItem("myprime_sub_info", JSON.stringify({ until: String(d.sub.until), plan: d.sub.plan === "half" ? "half" : "monthly", next: String(d.sub.next || ""), cancelled: String(d.sub.cancelled || ""), declined: String(d.sub.declined || "") }));
           else localStorage.removeItem("myprime_sub_info");
         } catch (e) {}
         // סוף הגישה, שעד אליו צילום הארוחה פתוח. נכתב מחדש בכל כניסה ונמחק כשאין. v8.47.

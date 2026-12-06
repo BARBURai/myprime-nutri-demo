@@ -650,6 +650,7 @@ export default async function handler(req, res) {
   let subPlan = "";
   let subNext = "";
   let subCancelled = "";
+  let subDeclined = "";
   let subRead = true;
   {
     const RUs = process.env.UPSTASH_REDIS_REST_URL, RTs = process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -663,6 +664,8 @@ export default async function handler(req, res) {
           // v8.99: לשורה בפרופיל. החיוב הבא, ואם בוטל.
           subCancelled = rec.cancelledAt ? String(rec.cancelledAt) : "";
           if (subPlan !== "half" && !subCancelled && /^\d{4}-\d{2}-\d{2}$/.test(String(rec.lastCharge || ""))) subNext = subAddMonth(rec.lastCharge);
+          // v9.01: חיוב שנכשל, לשורה בפרופיל. רק במנוי חודשי שלא בוטל.
+          if (subPlan !== "half" && !subCancelled && rec.declinedAt) subDeclined = String(rec.declinedAt).slice(0, 10);
         }
       } catch (e) { subRead = false; }
     }
@@ -855,5 +858,5 @@ export default async function handler(req, res) {
 
   // `freeze` travels on so the diary can leave the frozen days out of her day strip and
   // label the days before them for what they are. Nothing of hers is deleted.
-  return res.status(200).json({ allowed: true, reason: "ok", configured: true, startDate, phone, glow, glowFull: glowFullNow, glowSoon: decision.glowSoon, glowSoonSolo: !!decision.glowSoonSolo, product: glowOnly ? "glow" : "360", sub: decision.subOn ? { until: subUntil, plan: subPlan, next: subNext, cancelled: subCancelled } : null, cont: decision.open360Base ? contOf(decision.accessEnd) : null, photoUntil: decision.open360Base ? (decision.accessEnd || "") : "", ref: ref && ref.code && !glowOnly ? { code: ref.code, friends: ref.friends, months: ref.months, via: ref.via, until: decision.end360 } : null, replies, freeze: freeze ? { from: freeze.from || "", back: freeze.back || "", origStart: freeze.origStart || "" } : null });
+  return res.status(200).json({ allowed: true, reason: "ok", configured: true, startDate, phone, glow, glowFull: glowFullNow, glowSoon: decision.glowSoon, glowSoonSolo: !!decision.glowSoonSolo, product: glowOnly ? "glow" : "360", sub: decision.subOn ? { until: subUntil, plan: subPlan, next: subNext, declined: subDeclined, cancelled: subCancelled } : null, cont: decision.open360Base ? contOf(decision.accessEnd) : null, photoUntil: decision.open360Base ? (decision.accessEnd || "") : "", ref: ref && ref.code && !glowOnly ? { code: ref.code, friends: ref.friends, months: ref.months, via: ref.via, until: decision.end360 } : null, replies, freeze: freeze ? { from: freeze.from || "", back: freeze.back || "", origStart: freeze.origStart || "" } : null });
 }
