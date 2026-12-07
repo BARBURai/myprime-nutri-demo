@@ -787,7 +787,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-const VERSION = "9.11";
+const VERSION = "9.12";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
@@ -5167,6 +5167,18 @@ const CONT_SCREEN_DAYS = 7;
 const CONT_ANIM_DAYS = 2; // שלושת הימים האחרונים: 2, 1, 0
 const CONT_SEEN_KEY = "mp_cont_offer_seen_v1";
 const CONT_WA = `https://wa.me/972547304177?text=${encodeURIComponent("יש לי שאלה לגבי מסלולי ההמשך")}`;
+// v9.12, שלב 5: מונים של מסלולי ההמשך. נשלח מייל וסוג פעולה בלבד, והשרת סופר נשים ביום.
+// sendBeacon יוצא גם כשהלחיצה פותחת לשונית חדשה. תקלה נבלעת ולעולם אינה עוצרת מסך.
+const contEv = (ev, email) => {
+  try {
+    let em = String(email || "").trim().toLowerCase();
+    if (!em) { try { em = String(localStorage.getItem("myprime_access_email") || "").trim().toLowerCase(); } catch (e) {} }
+    if (!em) return;
+    const body = JSON.stringify({ email: em, ev });
+    if (navigator.sendBeacon && navigator.sendBeacon("/api/admin?contev", new Blob([body], { type: "application/json" }))) return;
+    fetch("/api/admin?contev", { method: "POST", headers: { "content-type": "application/json" }, body, keepalive: true }).catch(() => {});
+  } catch (e) {}
+};
 function contDaysLeft(end, today) {
   if (!end || !today) return null;
   return Math.round((parseDay(end) - parseDay(today)) / 86400000);
@@ -5224,8 +5236,11 @@ function contPayUrl(plan, info) {
   return `${base}/${plan === "half" ? "half-299" : "monthly-smart1"}${qs ? "?" + qs : ""}`;
 }
 
+let contCardSentDay = "";
 function ContSlimCard({ daysLeft, onOpen }) {
   const anim = daysLeft <= CONT_ANIM_DAYS;
+  // v9.12: "הכרטיס הופיע", פעם אחת ביום מהמכשיר. השרת סופר כל אישה פעם אחת ביום בכל מקרה.
+  useEffect(() => { const d = ymd(new Date()); if (contCardSentDay === d) return; contCardSentDay = d; contEv("card"); }, []);
   return (
     <div data-tut="contcard" onClick={onOpen} role="button" aria-label="הטבה מיוחדת למסיימות התוכנית"
       className={anim ? "cont-pulse" : ""}
@@ -5239,7 +5254,9 @@ function ContSlimCard({ daysLeft, onOpen }) {
 }
 
 // variant: "win" (לפני הסוף, עם מספרים) · "alt" (לפני הסוף, בלי מספרים) · "ended" (אחרי הסוף)
-function ContOffer({ variant, name, end, stats, pay, onClose, onLater, onPaid }) {
+function ContOffer({ variant, name, end, stats, pay, onClose, onLater, onPaid, email = "" }) {
+  // v9.12: המסך שאחרי סוף הגישה נספר כשהוא מוצג. שאר הפתיחות נספרות במקום שפותח אותן.
+  useEffect(() => { if (variant === "ended") contEv("open_end", email); }, [variant]);
   const first = (name || "").trim().split(/\s+/)[0] || "";
   const pre = first ? `${first}, ` : "";
   const P = { ink: "#3A2B30", brand: "#D45D79", deep: "#A8425C", purple: "#7E4FB5", line: "#F1E4E7" };
@@ -5289,17 +5306,17 @@ function ContOffer({ variant, name, end, stats, pay, onClose, onLater, onPaid })
           <div style={{ fontSize: 17, fontWeight: 700, marginBottom: 6, color: P.ink }}>חבילת חצי שנה</div>
           <div style={{ fontSize: 30, fontWeight: 800, color: P.ink }}>299 ₪</div>
           <div style={{ fontSize: 15, margin: "4px 0 12px", lineHeight: 1.45, color: P.ink }}>במקום 414 ₪ בתשלום חודשי · <b>חוסכת 115 ₪</b><br /><b>299 ₪ על כל חצי השנה</b>, אפשר בתשלומים<br />בסוף חצי השנה החבילה לא מתחדשת מעצמה, ותוכלי לבחור אם להמשיך</div>
-          <a data-cont="pay-half" href={contPayUrl("half", pay)} target="_blank" rel="noopener noreferrer" style={btn(false)}>כן, אני ממשיכה לחצי שנה</a>
+          <a data-cont="pay-half" onClick={() => contEv("half", email)} href={contPayUrl("half", pay)} target="_blank" rel="noopener noreferrer" style={btn(false)}>כן, אני ממשיכה לחצי שנה</a>
         </div>
         <div style={{ background: "#fff", borderRadius: 18, padding: 16, margin: "0 0 14px", border: `1.5px solid ${P.line}` }}>
           <div style={{ fontSize: 17, fontWeight: 700, marginBottom: 6, color: P.ink }}>חודשי</div>
           <div style={{ fontSize: 30, fontWeight: 800, color: P.ink }}>69 ₪ <span style={{ fontSize: 17, fontWeight: 400 }}>לחודש</span></div>
           <div style={{ fontSize: 15, margin: "4px 0 12px", lineHeight: 1.45, color: P.ink }}>בהוראת קבע. מתחדש אוטומטית כל חודש, עד שתבטלי.<br />בלי התחייבות. ביטול בלחיצה, מתוך הפרופיל.</div>
-          <a data-cont="pay-monthly" href={contPayUrl("monthly", pay)} target="_blank" rel="noopener noreferrer" style={btn(true)}>כן, אני ממשיכה במנוי חודשי</a>
+          <a data-cont="pay-monthly" onClick={() => contEv("monthly", email)} href={contPayUrl("monthly", pay)} target="_blank" rel="noopener noreferrer" style={btn(true)}>כן, אני ממשיכה במנוי חודשי</a>
         </div>
         <div style={{ marginTop: 18, textAlign: "center" }}>
           <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8, color: P.ink }}>יש לך שאלה?</div>
-          <a href={CONT_WA} target="_blank" rel="noopener noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: 8, background: "#25D366", color: "#fff", fontSize: 16.5, fontWeight: 700, borderRadius: 999, padding: "11px 20px", textDecoration: "none" }}><MessageCircle size={18} /> לשאלה בוואטסאפ</a>
+          <a data-cont="wa" onClick={() => contEv("wa", email)} href={CONT_WA} target="_blank" rel="noopener noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: 8, background: "#25D366", color: "#fff", fontSize: 16.5, fontWeight: 700, borderRadius: 999, padding: "11px 20px", textDecoration: "none" }}><MessageCircle size={18} /> לשאלה בוואטסאפ</a>
         </div>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 12, margin: "20px 0 6px" }}>
           <img src="/anat.jpg" alt="" style={{ width: 56, height: 56, borderRadius: "50%", objectFit: "cover", objectPosition: "50% 12%", border: "3px solid #fff", boxShadow: "0 2px 8px rgba(0,0,0,.15)" }} />
@@ -8075,7 +8092,7 @@ export default function App() {
   const contPay = { email: gateEmail, phone: gatePhone, first: (profile.name || gateName || "").trim().split(/\s+/)[0] || "" };
   // v9.08: מחושב רק כשאחד משני המסכים מוצג, ולא בכל ציור של האפליקציה.
   const contStatsNow = (contOpen || gateCont) ? contStats(checkins, log, profile.startDate, today, stepsByDate) : [];
-  const contEnded = gateCont ? { name: profile.name || gateName, end: gateCont.end, stats: contStatsNow, pay: contPay, onPaid: () => checkAccess(gateEmail, gateName) } : null;
+  const contEnded = gateCont ? { email: gateEmail, name: profile.name || gateName, end: gateCont.end, stats: contStatsNow, pay: contPay, onPaid: () => checkAccess(gateEmail, gateName) } : null;
   const tourView = sheet === "caloriemenu" ? "caloriemenu" : sheet === "steps" ? "steps" : (modal && modal.kind && modal.kind !== "recipe") ? "addfood" : "day";
   const markTourSeen = () => setProfile((p) => (p.tipsSeen || []).includes("appTour") ? p : { ...p, tipsSeen: [...(p.tipsSeen || []), "appTour"] });
   const startTour = () => { markTourSeen(); setTour({ steps: buildTour(null, profile.hideRewards), i: 0 }); };
@@ -8138,6 +8155,7 @@ export default function App() {
     if (seen === cont.end) return;
     contShownRef.current = cont.end;
     try { localStorage.setItem(CONT_SEEN_KEY, cont.end); } catch (e) {}
+    contEv("open_auto", gateEmail);
     setContOpen(true);
   }, [gate, onboarded, contLeft, contOpen, sheet, modal, tour, showIntro, notifyPrompt, favPrompt, replyPop, lockMsg]);
   // v9.11: הקשה על התראת מסלולי ההמשך פותחת את מסך ההצעה, ולא רק את המסך הראשי. כשהאפליקציה
@@ -8157,6 +8175,7 @@ export default function App() {
     try { const u = new URL(window.location.href); u.searchParams.delete("offer"); window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash); } catch (e) {}
     contShownRef.current = cont.end;
     try { localStorage.setItem(CONT_SEEN_KEY, cont.end); } catch (e) {}
+    contEv("open_push", gateEmail);
     setContOpen(true);
   }, [offerAsk, gate, onboarded, contLeft, contOpen, sheet, modal, tour, showIntro, notifyPrompt, favPrompt, replyPop, lockMsg]);
   useEffect(() => {
@@ -8909,7 +8928,7 @@ export default function App() {
         ) : (
           <>
             <div className={profile.textSize === "large" ? "txt-large" : ""} style={{ flex: 1, overflowY: "auto" }}>
-              {tab === "day" && preStart ? <PreStartScreen name={profile.name || gateName} startDate={profile.startDate} refInfo={refInfo} glow={glow} glowSoon={glowSoon} glowSoonSolo={glowSoonSolo} onOpenGlow={() => { setGlowDirect(true); setSheet("content"); }} /> : tab === "day" && <DayScreen date={selectedDate} setDate={setSelectedDate} today={today} log={log} targets={targets} dailyTarget={dailyTarget} profile={profile} weightNow={curWeight} activityLog={activityLog} waterByDate={waterByDate} setWaterForDate={setWaterForDate} onWater={() => setSheet("water")} stepsByDate={stepsByDate} onEditSteps={() => { setSheet("steps"); tourEvent("opensteps"); }} editEntry={editEntry} deleteEntry={deleteEntry} onRecommend={() => { usageBump("recommend"); setSheet("recommend"); }} onAddCalorie={() => { setSheet("caloriemenu"); tourEvent("addcalorie"); }} checkins={checkins} onOpenCheckin={() => setSheet("checkin")} onOpenCollection={() => { usageBump("cabinet"); setSheet("collection"); }} onOpenSummary={() => { usageBump("summary"); setSheet("weeklySummary"); }} stepAction={stepAction} onStepSetup={() => setSheet("stepSetup")} onStartTour={startTour} onStepsHelp={startStepsHelp} onOpenContent={() => setSheet("content")} onOpenOnboard={() => setSheet("onboard")} catchupDue={profile.catchup === "due"} onOpenCatchup={() => setSheet("catchup")} tipsSeen={profile.tipsSeen} onTipsSeen={(keys) => setProfile({ ...profile, tipsSeen: [...(profile.tipsSeen || []), ...keys] })} introLock={introLock} glow={glow && !glowFull} freeze={freeze} overlayOpen={!!(sheet || modal || showIntro)} contLeft={contCardOn ? contLeft : null} onOpenCont={() => { try { if (cont && cont.end) localStorage.setItem(CONT_SEEN_KEY, cont.end); } catch (e) {} setContOpen(true); }} />}
+              {tab === "day" && preStart ? <PreStartScreen name={profile.name || gateName} startDate={profile.startDate} refInfo={refInfo} glow={glow} glowSoon={glowSoon} glowSoonSolo={glowSoonSolo} onOpenGlow={() => { setGlowDirect(true); setSheet("content"); }} /> : tab === "day" && <DayScreen date={selectedDate} setDate={setSelectedDate} today={today} log={log} targets={targets} dailyTarget={dailyTarget} profile={profile} weightNow={curWeight} activityLog={activityLog} waterByDate={waterByDate} setWaterForDate={setWaterForDate} onWater={() => setSheet("water")} stepsByDate={stepsByDate} onEditSteps={() => { setSheet("steps"); tourEvent("opensteps"); }} editEntry={editEntry} deleteEntry={deleteEntry} onRecommend={() => { usageBump("recommend"); setSheet("recommend"); }} onAddCalorie={() => { setSheet("caloriemenu"); tourEvent("addcalorie"); }} checkins={checkins} onOpenCheckin={() => setSheet("checkin")} onOpenCollection={() => { usageBump("cabinet"); setSheet("collection"); }} onOpenSummary={() => { usageBump("summary"); setSheet("weeklySummary"); }} stepAction={stepAction} onStepSetup={() => setSheet("stepSetup")} onStartTour={startTour} onStepsHelp={startStepsHelp} onOpenContent={() => setSheet("content")} onOpenOnboard={() => setSheet("onboard")} catchupDue={profile.catchup === "due"} onOpenCatchup={() => setSheet("catchup")} tipsSeen={profile.tipsSeen} onTipsSeen={(keys) => setProfile({ ...profile, tipsSeen: [...(profile.tipsSeen || []), ...keys] })} introLock={introLock} glow={glow && !glowFull} freeze={freeze} overlayOpen={!!(sheet || modal || showIntro)} contLeft={contCardOn ? contLeft : null} onOpenCont={() => { try { if (cont && cont.end) localStorage.setItem(CONT_SEEN_KEY, cont.end); } catch (e) {} contEv("open_card", gateEmail); setContOpen(true); }} />}
               {tab === "report" && <ReportScreen weights={weights} addWeight={reportAddWeight} log={log} targets={targets} onMaintain={lossStopped || profile.weeklyRateG === 0} programWeek={programWeek} stepsByDate={stepsByDate} activityLog={activityLog} weightKg={curWeight} startDate={profile.startDate} stepGoalStored={profile.stepGoal} stepsOpen={stepsOpenToday} today={today} onEditSteps={() => setSheet("steps")} />}
               {tab === "recipes" && <RecipesScreen addRecipe={addRecipe} sweetsOpen={sweetsOpen} selected={recipeSel} setSelected={setRecipeSel} />}
               {tab === "profile" && <ProfileScreen profile={profile} setProfile={setProfile} targets={targets} curWeight={curWeight} latestIsBase={latestIsBase} onResumeLoss={resumeLoss} onLossAck={ackLossStop} onBaseWeight={setBaseWeight} userName={profile.name || gateName} stepsByDate={stepsByDate} programWeek={programWeek} onOpenFaq={() => setSheet("faq")} onOpenBackup={() => setSheet("backup")} onOpenInstall={() => setSheet("install")} maxStart={DEV ? null : gateStartDate} gateEmail={gateEmail} refInfo={refInfo} />}
@@ -8976,7 +8995,7 @@ export default function App() {
             {sheet === "collection" && <CollectionModal checkins={checkins} startDate={profile.startDate} today={today} viewDate={selectedDate} keepShabbat={profile.keepShabbat} stepsByDate={stepsByDate} waterByDate={waterByDate} log={log} targets={targets} cupMl={profile.cupMl} activityLog={activityLog} onClose={() => setSheet(null)} />}
             {sheet === "content" && CONTENT_ENABLED && <ContentModule week={programWeekFor(profile.startDate, selectedDate)} dow={dowOf(selectedDate)} todayWeek={programWeekFor(profile.startDate, TODAY)} todayDow={dowOf(TODAY)} glow={glow} glowFull={glowFull} C={C} font={fontStack} backRef={contentBackRef} startGlow={glowDirect} onGlowStart={() => setGlowSeen(true)} onClose={() => { setSheet(null); setGlowDirect(false); }} />}
             {sheet === "onboard" && <OnboardingModal onClose={() => setSheet(null)} />}
-            {contOpen && cont && cont.end && <ContOffer variant={contStatsNow.length >= 3 ? "win" : "alt"} name={profile.name || gateName} end={cont.end} stats={contStatsNow} pay={contPay} onClose={() => setContOpen(false)} onLater={() => setContOpen(false)} />}
+            {contOpen && cont && cont.end && <ContOffer variant={contStatsNow.length >= 3 ? "win" : "alt"} email={gateEmail} name={profile.name || gateName} end={cont.end} stats={contStatsNow} pay={contPay} onClose={() => setContOpen(false)} onLater={() => setContOpen(false)} />}
             {sheet === "catchup" && <CatchupModal progDay={programDayNumber(profile.startDate, TODAY)} onClose={() => { setSheet(null); setProfile((p) => ({ ...p, catchup: "done" })); }} />}
 
             {tour && tour.steps[tour.i] && tour.steps[tour.i].view === tourView && <TutorialOverlay steps={tour.steps} idx={tour.i} onNext={tourAdvance} onChoice={tourChoice} onEnd={tourEnd} onBack={tourBack} />}
