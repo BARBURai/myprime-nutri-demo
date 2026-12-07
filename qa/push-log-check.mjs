@@ -34,7 +34,8 @@ check(
   earlyMorning.length === 1 && Number(String(earlyMorning[0].schedule).split(" ")[0]) >= 3,
   earlyMorning.map((c) => c.schedule).join(" | ")
 );
-const evening = notifyCrons.filter((c) => !c.path.includes("morning"));
+// v9.11: התראת מסלולי ההמשך (kind=cont) היא משימה משלה, בצהריים, ואינה חלק מהערב.
+const evening = notifyCrons.filter((c) => !c.path.includes("morning") && !c.path.includes("kind=cont"));
 check("יש עשר משימות ערב", evening.length === 10, String(evening.length));
 check(
   "אף משימת ערב אינה בדקה 0",

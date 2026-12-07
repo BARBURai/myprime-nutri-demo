@@ -787,7 +787,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-const VERSION = "9.10";
+const VERSION = "9.11";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
@@ -8140,6 +8140,25 @@ export default function App() {
     try { localStorage.setItem(CONT_SEEN_KEY, cont.end); } catch (e) {}
     setContOpen(true);
   }, [gate, onboarded, contLeft, contOpen, sheet, modal, tour, showIntro, notifyPrompt, favPrompt, replyPop, lockMsg]);
+  // v9.11: הקשה על התראת מסלולי ההמשך פותחת את מסך ההצעה, ולא רק את המסך הראשי. כשהאפליקציה
+  // נפתחת מההתראה הכתובת נושאת `?offer=1`, וכשהיא כבר פתוחה ה-service worker שולח לה הודעה.
+  const [offerAsk, setOfferAsk] = useState(() => { try { return new URLSearchParams(window.location.search).get("offer") === "1"; } catch (e) { return false; } });
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    const on = (e) => { if (e.data && e.data.type === "notif-url" && String(e.data.url || "").includes("offer=1")) setOfferAsk(true); };
+    navigator.serviceWorker.addEventListener("message", on);
+    return () => navigator.serviceWorker.removeEventListener("message", on);
+  }, []);
+  useEffect(() => {
+    if (!offerAsk || gate !== "ok" || !onboarded || contLeft === null || contLeft < 0) return;
+    // ממתין לכל חלון אחר שכבר פתוח, כמו המסך שקופץ לבד (v9.08), ולא נערם מעליו.
+    if (contOpen || sheet || modal || tour || showIntro || notifyPrompt || favPrompt || replyPop || lockMsg) return;
+    setOfferAsk(false);
+    try { const u = new URL(window.location.href); u.searchParams.delete("offer"); window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash); } catch (e) {}
+    contShownRef.current = cont.end;
+    try { localStorage.setItem(CONT_SEEN_KEY, cont.end); } catch (e) {}
+    setContOpen(true);
+  }, [offerAsk, gate, onboarded, contLeft, contOpen, sheet, modal, tour, showIntro, notifyPrompt, favPrompt, replyPop, lockMsg]);
   useEffect(() => {
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   }, []);

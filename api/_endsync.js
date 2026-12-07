@@ -87,3 +87,40 @@ export async function endSync({ women, today, sent, find, write, cap = 150, live
   }
   return out;
 }
+
+// ===== התראה ביום החול האחרון של הגישה. v9.11 =====
+//
+// רון, 07.12.2026, אישר את הנוסח: "עשית דרך מדהימה 💜" / "ההטבה למסיימות התוכנית מחכה לך
+// באפליקציה". השרת צריך לדעת לכל אישה את יום הגישה האחרון שלה, וזה אותו `until` שנכתב
+// למניצ'ט. **הריצה השעתית של `?endsync` כותבת אותו גם ל-`push:contend`** (מייל לתאריך),
+// ו-`api/notify.js?kind=cont` קורא משם.
+//
+// **מי נכנסת לרשימה:** אותן נשים של `endTargets`, ובנוסף רק מי שהשער נותן לה את מסלולי
+// ההמשך: לא ביטלה, לא חסומה, לא בהקפאה, לא קונת Glow לבדו, ובלי מנוי או חבילה פתוחים.
+// והגישה שלה עוד לא נגמרה.
+export const CONT_END_KEY = "push:contend";
+
+export function contPushTargets(women, today) {
+  const out = {};
+  for (const w of women || []) {
+    const email = String((w && w.email) || "").trim().toLowerCase();
+    if (!email || !w.newApp || !w.start || !DATE_RE.test(String(w.until || ""))) continue;
+    if (w.until < today) continue;
+    const st = w.state || {};
+    if (w.cancelled || st.reason === "cancelled" || w.blocked || w.frozen) continue;
+    if (st.product === "glow" || st.subOn) continue;
+    out[email] = w.until;
+  }
+  return out;
+}
+
+// היום שבו ההתראה יוצאת: יום הגישה האחרון, ואם הוא שבת או חג, היום הקודם שאינו כזה.
+// `isQuiet(ymd)` מגיע מ-`api/_hebcal.js`.
+export function contPushDay(until, isQuiet) {
+  let d = until;
+  for (let i = 0; i < 7; i++) {
+    if (!isQuiet(d)) return d;
+    d = addDays(d, -1);
+  }
+  return d;
+}
