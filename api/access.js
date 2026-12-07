@@ -318,6 +318,7 @@ export default async function handler(req, res) {
   let serverOnly = null; // מה שהשרת יודע עליה כשהגיליון אינו מחזיק אותה. v7.88.
   let ovrFrom = ""; // הכתובת שבגיליון, כשהשורה נמצאה לפי הטלפון. v8.03.
   let serverPhones = []; // הטלפונים של השורות שלה בשרת, לשאלה החיה במניצ'ט. v8.79.
+  let subRawP = null; // v9.08: קריאת המנוי, במקביל לגיליון ולא אחריו.
   try {
     // המשיכה עצמה, וביטול המטמון שבתוכה, עברו ל-`_sheet.js` כדי שעותק אחד ישרת את כל
     // הנשים לדקה. **הקריאה נכשלת לצד הפתוח:** בלי Redis או בתקלה שלו היא מושכת מגוגל
@@ -328,6 +329,9 @@ export default async function handler(req, res) {
     // הקריאה של ההשוואה מול מניצ'ט יוצאת כאן, במקביל לגיליון. v7.67. תקלה בה נבלעת.
     const mcOn = !!(process.env.MC_SYNC_SECRET && RU && RT && !redis.stalled());
     const mcRawP = mcOn ? redis(RU, RT, "HGET", MC_BYEMAIL, lookFor).catch(() => undefined) : null;
+    // v9.08: גם המנוי יוצא כאן, במקביל לגיליון. עד כאן הוא חיכה לכל השאר, וזו הייתה עוד
+    // המתנה של כ-0.2 שניות בכל פתיחה. תקלה בו נבלעת ומטופלת למטה כמו קודם.
+    subRawP = (RU && RT && !redis.stalled()) ? redis(RU, RT, "HGET", SUB_HASH, email).catch(() => undefined) : null;
     const text = await fetchSheetText(sheetUrl, redis.stalled() ? null : RU, RT);
     const lines = text.split(/\r?\n/);
 
@@ -656,7 +660,7 @@ export default async function handler(req, res) {
     const RUs = process.env.UPSTASH_REDIS_REST_URL, RTs = process.env.UPSTASH_REDIS_REST_TOKEN;
     if (RUs && RTs) {
       try {
-        const raw = await redis(RUs, RTs, "HGET", SUB_HASH, email);
+        const raw = subRawP ? await subRawP : await redis(RUs, RTs, "HGET", SUB_HASH, email);
         if (raw === undefined) subRead = false;
         const rec = parseSubRec(raw);
         if (rec && rec.paidUntil) {

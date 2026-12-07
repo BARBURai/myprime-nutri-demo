@@ -111,8 +111,33 @@ export function subStatus(rec, today) {
 }
 
 // המונה של הצילומים בחודש הנוכחי. **מתחיל מחדש בכל חיוב**, כי המפתח נושא את תאריך החיוב.
-export function subPhotoKey(email, rec) {
-  return `ai:subphotos:${low(email)}:${(rec && rec.lastCharge) || "none"}`;
+// v9.08: **בחבילת חצי שנה יש חיוב אחד**, ולכן המפתח נושא גם את מספר החודש מאז התשלום, וכל
+// חודש קלנדרי מתחיל מחדש. בלי זה המפתח לא השתנה שישה חודשים, והיא קיבלה 30 צילומים בערך
+// כל חודשיים, כשפג תוקף המונה. במנוי החודשי המפתח לא השתנה.
+export function halfMonthIndex(lastCharge, today) {
+  if (!DATE_RE.test(String(lastCharge || "")) || !DATE_RE.test(String(today || ""))) return 0;
+  let n = 0, d = lastCharge;
+  for (let i = 0; i < 24; i++) { d = addMonthIso(d); if (d <= today) n++; else break; }
+  return n;
+}
+export function subPhotoKey(email, rec, today) {
+  const base = `ai:subphotos:${low(email)}:${(rec && rec.lastCharge) || "none"}`;
+  if (recPlan(rec) !== "half") return base;
+  const n = halfMonthIndex(rec && rec.lastCharge, today);
+  return n ? base + ":m" + n : base;
+}
+
+// v9.08: **כתיבה אחרי המתנה לשירות חיצוני קוראת את הרשומה מחדש**, ומחילה את השינוי על מה
+// שבמסד עכשיו. בלי זה, חיוב שהגיע בזמן שחיכינו לדף התשלום או למניצ'ט נדרס בעותק הישן, ודף
+// התשלום כבר קיבל עליו 200 ולא ינסה שוב. **תקלה בקריאה חוזרת לעותק שבידינו**, כמו קודם.
+// `apply` מחזיר false כשאין מה לכתוב.
+async function writeFresh(deps, em, stale, apply) {
+  let fresh = null;
+  try { fresh = parseRec(await deps.cmd(["HGET", SUB_HASH, em])); } catch (e) { fresh = null; }
+  const rec = fresh || stale;
+  if (apply(rec) === false) return rec;
+  await deps.cmd(["HSET", SUB_HASH, em, JSON.stringify(rec)]);
+  return rec;
 }
 
 export function secretOk(req, env) {
@@ -242,6 +267,10 @@ export async function handleCharge(body, deps, nowIso) {
   const { rec, dup } = applyCharge(prev, c, nowIso);
   if (dup) return { status: 200, json: { ok: true, dup: true, email: who.email, paidUntil: prev.paidUntil } };
   rec.matched = who.how;
+  // **את התגית מוסיף דף התשלום, v8.96.** כאן רק מסמנים שהיא קיימת, כדי שהסריקה תוריד אותה
+  // ביום שהגישה נגמרת. v9.08: באותה כתיבה, ולא בכתיבה שנייה אחרי הפניות למניצ'ט, שהייתה
+  // עלולה לדרוס ביטול שהגיע בינתיים.
+  if (who.how !== "none" && !rec.tagged) rec.tagged = true;
   try { await deps.cmd(["HSET", SUB_HASH, who.email, JSON.stringify(rec)]); }
   catch (e) { return { status: 503, json: { ok: false, error: "store_failed" } }; }
 
@@ -258,12 +287,6 @@ export async function handleCharge(body, deps, nowIso) {
       try { t = await deps.reactivate(rec.phone, recPlan(rec)); } catch (e) {}
       if (t !== "off") { try { await deps.log(who.email, { field: "sub_renew", res: t, by: "מערכת" }); } catch (e) {} }
       if (t === "failed" || t === "not_found") notes.push("חידוש אחרי ביטול: תגיות המנוי במניצ'ט לא עודכנו (" + (t === "not_found" ? "לא נמצאה לפי הטלפון" : "מניצ'ט לא ענה") + "), ולכן לא יצאה הודעת ההפעלה.");
-    }
-    // **את התגית מוסיף דף התשלום, v8.96.** כאן רק מסמנים שהיא קיימת, כדי שהסריקה תוריד אותה
-    // ביום שהגישה נגמרת.
-    if (!rec.tagged) {
-      rec.tagged = true;
-      try { await deps.cmd(["HSET", SUB_HASH, who.email, JSON.stringify(rec)]); } catch (e) {}
     }
     try { await deps.bump(); } catch (e) {}
   }
@@ -319,7 +342,18 @@ export async function sweep(deps, today, nowIso) {
     }
     if (changed) {
       rec.at = nowIso;
-      try { await deps.cmd(["HSET", SUB_HASH, em, JSON.stringify(rec)]); } catch (e) { out.failed.push(em); }
+      // v9.08: חיוב שהגיע בזמן שחיכינו למניצ'ט פתח אותה מחדש. אז כותבים רק את מה שנגע בתגית
+      // ובהודעה, ולא את "הסתיים".
+      const mine = rec;
+      try {
+        await writeFresh(deps, em, rec, (r) => {
+          if (r === mine) return true;
+          if (subOpen(r, today)) { r.tagged = mine.tagged === false ? false : r.tagged; if (mine.declineTold) r.declineTold = true; r.at = nowIso; return true; }
+          Object.assign(r, { endedAt: mine.endedAt, tagged: mine.tagged, at: nowIso });
+          if (mine.declineTold) r.declineTold = true;
+          return true;
+        });
+      } catch (e) { out.failed.push(em); }
       if (out.ended.includes(em) && rec.matched !== "none") { try { await deps.log(em, { field: "sub_end", to: rec.paidUntil, plan: recPlan(rec), by: "מערכת", untagged: out.untagged.includes(em) }); } catch (e) {} }
     }
   }
@@ -339,31 +373,51 @@ export async function cancelSub({ email, by, src }, deps, nowIso, today) {
   try { rec = parseRec(await deps.cmd(["HGET", SUB_HASH, em])); }
   catch (e) { return { status: 500, json: { ok: false, error: "store_failed" } }; }
   if (!rec) return { status: 404, json: { ok: false, error: "no_sub" } };
-  // **חבילת חצי שנה אינה מתחדשת, ולכן אין מה לבטל.** אין גם הוראת קבע בדף התשלום.
-  if (recPlan(rec) === "half") return { status: 409, json: { ok: false, error: "half_no_cancel" } };
+  // **חבילת חצי שנה אינה מתחדשת, ולכן אין מה לבטל.** v9.08: **אלא אם נשארה לה הוראת קבע
+  // חודשית פתוחה**, כלומר קנתה את החבילה בזמן שהמנוי החודשי רץ. אז אפשר לעצור את ההוראה,
+  // והחבילה עצמה אינה נוגעת: בלי קיצור, בלי הודעה בוואטסאפ, והסטטוס נשאר "פעילה". מהמסך
+  // בלבד: באפליקציה אין לחבילה כפתור הפסקה.
+  const day = today || String(nowIso).slice(0, 10);
+  const half = recPlan(rec) === "half";
+  if (half && (src === "app" || !rec.recurringId || rec.orderStoppedAt)) return { status: 409, json: { ok: false, error: "half_no_cancel" } };
   let r;
   try { r = await deps.pay({ action: "cancel", email: rec.payEmail || em, by }); }
   catch (e) { return { status: 502, json: { ok: false, error: "pay_failed" } }; }
   if (r.status === 404) return { status: 404, json: { ok: false, error: "no_sub_at_pay" } };
   if (r.status !== 200 || !r.json || r.json.ok !== true) return { status: 502, json: { ok: false, error: "pay_failed" } };
   const j = r.json;
-  if (!rec.cancelledAt) {
-    rec.cancelledAt = String(j.cancelledAt || nowIso).slice(0, 10);
-    rec.cancelledBy = String(by || "").slice(0, 40);
-    // v8.99: מאיפה בוטל, לסטטוס בכרטיס. "app" מהאפליקציה, "admin" מהמסך.
-    rec.cancelSrc = src === "app" ? "app" : "admin";
+  const srcK = src === "app" ? "app" : "admin";
+  if (half) {
+    try {
+      rec = await writeFresh(deps, em, rec, (x) => { x.orderStoppedAt = day; x.orderStoppedBy = String(by || "").slice(0, 40); x.at = nowIso; });
+    } catch (e) { return { status: 200, json: { ok: true, already: !!j.already, paidUntil: rec.paidUntil, saved: false } }; }
+    try { await deps.log(em, { field: "sub_cancel", to: rec.paidUntil, src: srcK, order: true }); } catch (e) {}
+    try { await deps.bump(); } catch (e) {}
+    return { status: 200, json: { ok: true, already: !!j.already, paidUntil: rec.paidUntil, order: true, saved: true } };
   }
-  if (DATE_RE.test(String(j.paidUntil || "")) && j.paidUntil > (rec.paidUntil || "")) rec.paidUntil = j.paidUntil;
-  clampCancelled(rec, today || String(nowIso).slice(0, 10));
-  rec.at = nowIso;
-  // התגית לוואטסאפ: פעם אחת לכל ביטול. ביטול שהגיע קודם מקארדקום כבר שלח.
-  const tellHer = !rec.cancelTagged;
-  try { await deps.cmd(["HSET", SUB_HASH, em, JSON.stringify(rec)]); }
+  // v9.08: הרשומה נקראת מחדש אחרי ההמתנה לדף התשלום, ראה writeFresh. ותאריך הביטול כשדף
+  // התשלום לא שלח הוא היום בישראל, ולא ב-UTC, אחרת ביטול בין חצות ל-03:00 נרשם ליום הקודם.
+  let tellHer = false;
+  try {
+    rec = await writeFresh(deps, em, rec, (x) => {
+      if (!x.cancelledAt) {
+        x.cancelledAt = DATE_RE.test(String(j.cancelledAt || "").slice(0, 10)) ? String(j.cancelledAt).slice(0, 10) : day;
+        x.cancelledBy = String(by || "").slice(0, 40);
+        // v8.99: מאיפה בוטל, לסטטוס בכרטיס. "app" מהאפליקציה, "admin" מהמסך.
+        x.cancelSrc = srcK;
+      }
+      if (DATE_RE.test(String(j.paidUntil || "")) && j.paidUntil > (x.paidUntil || "")) x.paidUntil = j.paidUntil;
+      clampCancelled(x, day);
+      x.at = nowIso;
+      // התגית לוואטסאפ: פעם אחת לכל ביטול. ביטול שהגיע קודם מקארדקום כבר שלח.
+      tellHer = !x.cancelTagged;
+    });
+  }
   catch (e) {
     // ההוראה בקארדקום כבר נעצרה. **המסך אומר את זה**, ולא מציג ביטול שנכשל.
     return { status: 200, json: { ok: true, already: !!j.already, paidUntil: rec.paidUntil, saved: false } };
   }
-  try { await deps.log(em, { field: "sub_cancel", to: rec.paidUntil, src: src === "app" ? "app" : "admin", ...(src === "app" ? { by: "היא עצמה" } : {}) }); } catch (e) {}
+  try { await deps.log(em, { field: "sub_cancel", to: rec.paidUntil, src: srcK, ...(src === "app" ? { by: "היא עצמה" } : {}) }); } catch (e) {}
   if (tellHer) await tellCancel(em, rec, "cancel", deps, nowIso);
   try { await deps.bump(); } catch (e) {}
   return { status: 200, json: { ok: true, already: !!j.already, paidUntil: rec.paidUntil, cancelledAt: rec.cancelledAt, saved: true } };
@@ -382,7 +436,9 @@ async function tellCancel(email, rec, kind, deps, nowIso) {
   if (t === "ok") {
     if (kind === "cancel") rec.cancelTagged = true;
     rec.at = nowIso;
-    try { await deps.cmd(["HSET", SUB_HASH, email, JSON.stringify(rec)]); } catch (e) {}
+    // v9.08: הסימון נכתב על הרשומה כפי שהיא עכשיו, ולא על העותק שלפני ההמתנה למניצ'ט.
+    if (kind === "cancel") { try { await writeFresh(deps, email, rec, (x) => { if (x !== rec) { x.cancelTagged = true; x.at = nowIso; } }); } catch (e) {} }
+    else { try { await deps.cmd(["HSET", SUB_HASH, email, JSON.stringify(rec)]); } catch (e) {} }
     return t;
   }
   if (t === "off") return t;

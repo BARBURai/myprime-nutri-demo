@@ -30,6 +30,11 @@ function aiHeaders(reqId) {
   // **מזהה לבקשה, כדי שניסיון חוזר על אותה תמונה לא ייספר פעמיים.** הוא נוצר פעם
   // אחת לכל צילום, ונשלח שוב כשהקשר נפל והאפליקציה שולחת אותו מחדש. ראה v7.36.
   if (reqId) h["x-request-id"] = reqId;
+  // v9.08: היום בתוכנית, כדי שמנויה עד יום 70 תיספר במונה הצילומים של התוכנית. ראה api/ai.js.
+  try {
+    const sd = localStorage.getItem("myprime_start_date") || "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(sd)) { const n = programDayNumber(sd, ymd(new Date())); if (n >= 1 && n <= 400) h["x-prog-day"] = String(n); }
+  } catch (e) {}
   return h;
 }
 // שם אקראי קצר לבקשה. crypto קיים בכל דפדפן שהאפליקציה תומכת בו, ויש נפילה רכה.
@@ -782,7 +787,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-const VERSION = "9.07";
+const VERSION = "9.08";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
@@ -5166,7 +5171,8 @@ function contDaysLeft(end, today) {
   if (!end || !today) return null;
   return Math.round((parseDay(end) - parseDay(today)) / 86400000);
 }
-function contDdMm(d) { const t = parseDay(d); return `${pad2(t.getUTCDate())}.${pad2(t.getUTCMonth() + 1)}`; }
+// v9.08, החלטת רון: עם השנה. מי שהגישה שלה נגמרה לפני חודשים ראתה תאריך בלי שנה.
+function contDdMm(d) { const t = parseDay(d); return `${pad2(t.getUTCDate())}.${pad2(t.getUTCMonth() + 1)}.${t.getUTCFullYear()}`; }
 // רק מספר מכובד מוצג. v8.93, החלטת רון: אחרי שלושת הקבועים באים הישגים חלופיים, כל
 // אחד רק מעל הרף שלו. פחות משלושה בסך הכל: הגרסה בלי מספרים. יותר משישה: שישה הראשונים.
 function contLongestStreak(checkins, startDate, today) {
@@ -5307,6 +5313,13 @@ function ContOffer({ variant, name, end, stats, pay, onClose, onLater, onPaid })
   );
 }
 
+const contFromGate = (d) => {
+  // v9.08: מי שהמנוי שלה נגמר אחרי סוף התוכנית ראתה את תאריך סוף התוכנית. היום האחרון
+  // שבאמת הייתה לה גישה הוא המאוחר מבין השניים.
+  if (!d || d.reason !== "expired" || !d.cont || !d.cont.end) return null;
+  const u = d.hadSub && d.hadSub.until;
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(u || "")) && u > d.cont.end ? { ...d.cont, end: u } : d.cont;
+};
 function AccessGate({ status, reason, email, setEmail, name, setName, onSubmit, onRetry, msg, notice, attempts = 0, agree, setAgree, backDate = "", contEnded = null }) {
   // **מסלולי ההמשך, v8.89:** מי שהגישה שלה נגמרה ויש לה מסלול המשך מקבלת את ההצעה
   // במקום "תקופת השימוש הסתיימה".
@@ -7779,6 +7792,7 @@ export default function App() {
   const [gateCont, setGateCont] = useState(null);
   // נפרד מ-sheet בכוונה: המסך הזה אינו עוד חלון של המסך הראשי.
   const [contOpen, setContOpen] = useState(false);
+  const contShownRef = useRef("");
   const [freeze, setFreeze] = useState(() => { try { return JSON.parse(localStorage.getItem("myprime_freeze") || "null"); } catch (e) { return null; } });
   const [gateBack, setGateBack] = useState("");
   const gatePhone = (() => { try { return localStorage.getItem("myprime_phone") || ""; } catch (e) { return ""; } })();
@@ -7942,7 +7956,7 @@ export default function App() {
         }
         if (rsn === "not_registered") setGateAttempts((n) => n + 1);
         setGateBack(rsn === "frozen" ? (d.back || "") : "");
-        setGateCont(rsn === "expired" && d.cont && d.cont.end ? d.cont : null);
+        setGateCont(contFromGate({ ...d, reason: rsn }));
         setGateReason(rsn); setGate("denied");
       }
     } catch (e) { setGateMsg("תקלת תקשורת. נסי שוב."); setGate("form"); }
@@ -7980,7 +7994,7 @@ export default function App() {
         // הבאה, כשהתקלה עברה, היא נבדקת שוב כרגיל.
         if (d && d.allowed === false && !d.degraded && ACCESS_RECHECK_BLOCK.includes(d.reason)) {
           setGateBack(d.reason === "frozen" ? (d.back || "") : "");
-          setGateCont(d.reason === "expired" && d.cont && d.cont.end ? d.cont : null);
+          setGateCont(contFromGate(d));
           setGateReason(d.reason); setGate("denied");
         }
       } catch (e) { /* תקלה לעולם אינה מוציאה אותה */ }
@@ -8059,7 +8073,8 @@ export default function App() {
   const contLeft = cont && cont.end && !contSubOn && !preStart ? contDaysLeft(cont.end, today) : null;
   const contCardOn = contLeft !== null && contLeft >= 0 && contLeft <= CONT_CARD_DAYS;
   const contPay = { email: gateEmail, phone: gatePhone, first: (profile.name || gateName || "").trim().split(/\s+/)[0] || "" };
-  const contStatsNow = contStats(checkins, log, profile.startDate, today, stepsByDate);
+  // v9.08: מחושב רק כשאחד משני המסכים מוצג, ולא בכל ציור של האפליקציה.
+  const contStatsNow = (contOpen || gateCont) ? contStats(checkins, log, profile.startDate, today, stepsByDate) : [];
   const contEnded = gateCont ? { name: profile.name || gateName, end: gateCont.end, stats: contStatsNow, pay: contPay, onPaid: () => checkAccess(gateEmail, gateName) } : null;
   const tourView = sheet === "caloriemenu" ? "caloriemenu" : sheet === "steps" ? "steps" : (modal && modal.kind && modal.kind !== "recipe") ? "addfood" : "day";
   const markTourSeen = () => setProfile((p) => (p.tipsSeen || []).includes("appTour") ? p : { ...p, tipsSeen: [...(p.tipsSeen || []), "appTour"] });
@@ -8115,12 +8130,16 @@ export default function App() {
   // הראשונה. רק כשאין שום חלון אחר פתוח, כדי שלא ייערמו זה על זה.
   useEffect(() => {
     if (gate !== "ok" || !onboarded || contLeft === null || contLeft < 0 || contLeft > CONT_SCREEN_DAYS) return;
-    if (contOpen || sheet || modal || tour || showIntro || notifyPrompt || favPrompt) return;
+    if (contOpen || sheet || modal || tour || showIntro || notifyPrompt || favPrompt || replyPop || lockMsg) return;
+    // v9.08: גם בזיכרון, כי במכשיר שהאחסון בו חסום הסימון לא נשמר, והמסך היה קופץ שוב
+    // בכל פעם שהיא סוגרת אותו.
+    if (contShownRef.current === cont.end) return;
     let seen = ""; try { seen = localStorage.getItem(CONT_SEEN_KEY) || ""; } catch (e) {}
     if (seen === cont.end) return;
+    contShownRef.current = cont.end;
     try { localStorage.setItem(CONT_SEEN_KEY, cont.end); } catch (e) {}
     setContOpen(true);
-  }, [gate, onboarded, contLeft, contOpen, sheet, modal, tour, showIntro, notifyPrompt, favPrompt]);
+  }, [gate, onboarded, contLeft, contOpen, sheet, modal, tour, showIntro, notifyPrompt, favPrompt, replyPop, lockMsg]);
   useEffect(() => {
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   }, []);
@@ -8142,7 +8161,7 @@ export default function App() {
   // המצב של החלוניות נקרא דרך ref, כי המאזין נרשם פעם אחת ואינו רואה ערכים
   // חדשים. אותו דפוס בדיוק של modalRef ו-tabRef שמעליו.
   const popupRef = useRef({});
-  popupRef.current = { lockMsg, futureConfirm, futureData, favPrompt, notifyPrompt, replyPop, tour };
+  popupRef.current = { lockMsg, futureConfirm, futureData, favPrompt, notifyPrompt, replyPop, tour, contOpen };
   const dismissNotifyRef = useRef(null); dismissNotifyRef.current = dismissNotify;
   const tourBackRef = useRef(null); tourBackRef.current = tourBack;
   const tourEndRef = useRef(null); tourEndRef.current = tourEnd;
@@ -8153,7 +8172,7 @@ export default function App() {
   // מזון, קופצת השאלה "לשמור למועדפים?", **ולחיצה אחת על חזרה לא עושה כלום
   // והשנייה סוגרת את האפליקציה, כשהחלונית עדיין על המסך.** הסיבה: החלוניות
   // האלה חיות ברמת האפליקציה ולא היו ברשימה כאן, ולכן לא היה מה לסגור.
-  const popupOpen = !!(lockMsg || futureConfirm || futureData || favPrompt || notifyPrompt || replyPop || tour);
+  const popupOpen = !!(lockMsg || futureConfirm || futureData || favPrompt || notifyPrompt || replyPop || tour || contOpen);
   useEffect(() => {
     const layered = popupOpen || !!(modal || sheet || recipeSel || tab !== "day");
     if (layered && !sentinelRef.current) {
@@ -8172,6 +8191,8 @@ export default function App() {
       // מה שכפתור הביטול שלה עושה, ולעולם לא את כפתור האישור: חזרה אינה
       // "תודה, הבנתי" ואינה "כן, שמרי".
       const P = popupRef.current;
+      // v9.08: מסך מסלולי ההמשך מעל הכל. חזרה סוגרת אותו, כמו ה-✕ שלו.
+      if (P.contOpen) { setContOpen(false); pushSentinel(); return; }
       if (P.lockMsg) { setLockMsg(null); pushSentinel(); return; }
       if (P.futureConfirm) { setFutureConfirm(false); pushSentinel(); return; }
       if (P.futureData) { setFutureData(false); pushSentinel(); return; }

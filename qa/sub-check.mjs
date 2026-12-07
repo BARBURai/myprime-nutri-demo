@@ -334,6 +334,32 @@ aiStore = {};
 s = await shoot("new@x.com");
 check("ואישה רגילה באמצע התוכנית: הצילום נספר כמו תמיד", s.code === 200 && aiStore["ai:photos:new@x.com"] === 1);
 
+// v9.08, החלטת רון: עד יום 70 נספרים צילומי התוכנית, ומיום 71 המכסה של המנוי
+const shootDay = async (email, day) => {
+  let code = 0, out = null;
+  await aiHandler({ method: "POST", headers: { "x-user-id": email, "x-prog-day": String(day) }, body: { messages: PHOTO, model: "m", max_tokens: 5 } },
+    { setHeader: () => {}, status: (c) => { code = c; return { json: (j) => { out = j; } }; } });
+  return { code, out };
+};
+{
+  const rp = { paidUntil: future, lastCharge: TODAY };
+  gstore.hash[SUB_HASH] = { "dana@x.com": JSON.stringify(rp) };
+  aiStore = { "ai:photos:dana@x.com": "40" };
+  s = await shootDay("dana@x.com", 60);
+  check("מנויה ביום 60 עם 40 של התוכנית: נספר בתוכנית", s.code === 200 && aiStore["ai:photos:dana@x.com"] === 41 && !aiStore[subPhotoKey("dana@x.com", rp, TODAY)]);
+  aiStore = { "ai:photos:dana@x.com": "70" };
+  s = await shootDay("dana@x.com", 60);
+  check("מנויה ביום 60 שגמרה את 70: עוברת למכסה של המנוי", s.code === 200 && aiStore[subPhotoKey("dana@x.com", rp, TODAY)] === 1 && aiStore["ai:photos:dana@x.com"] === "70");
+  aiStore = { "ai:photos:dana@x.com": "40" };
+  s = await shootDay("dana@x.com", 71);
+  check("מנויה ביום 71: המכסה של המנוי, גם כשנשארו בתוכנית", s.code === 200 && aiStore[subPhotoKey("dana@x.com", rp, TODAY)] === 1 && aiStore["ai:photos:dana@x.com"] === "40");
+  gstore.hash[SUB_HASH] = {};
+  aiStore = { "ai:photos:dana@x.com": "70" };
+  s = await shootDay("dana@x.com", 60);
+  check("בלי מנוי, היום בתוכנית אינו משנה דבר", s.code === 429 && /תקופת הליווי/.test(s.out.message));
+  aiStore = {};
+}
+
 // ===== 11. api/notify.js האמיתי: תזכורת ערב למנויה =====
 // אחרון בקובץ, כי הוא מקפיא את השעון.
 console.log("\nתזכורת ערב, api/notify.js האמיתי\n");
@@ -582,6 +608,69 @@ check("ביטול בקארדקום של מי שכבר בוטלה: לא נרשם 
 let e16 = fullLog(fakeDeps());
 await handleCharge({ ...GOOD, email: "reg@x.com" }, e16, NOW);
 check("חיוב ראשון ביומן: עם החיוב הבא", e16.st.full.some((x) => x[1].field === "sub" && Number(x[1].n) === 1 && x[1].next === "2026-11-12"));
+
+
+// ===== v9.08: מהביקורת שלפני העלייה למיין =====
+console.log("\nv9.08: חיוב באמצע ביטול, חבילה עם הוראה פתוחה, מונה החבילה\n");
+{
+  // חיוב שנכנס בזמן שהשרת מחכה לדף התשלום אינו נמחק בכתיבה שאחרי ההמתנה
+  const dr = fullLog(fakeDeps());
+  dr.st.hash[SUB_HASH] = { "reg@x.com": mkSub(G) };
+  dr.pay = async () => {
+    const cur = JSON.parse(dr.st.hash[SUB_HASH]["reg@x.com"]);
+    cur.lastCharge = "2027-01-03"; cur.paidUntil = "2027-02-18"; cur.n = 9;
+    dr.st.hash[SUB_HASH]["reg@x.com"] = JSON.stringify(cur);
+    return { status: 200, json: { ok: true, paidUntil: "2027-01-18", cancelledAt: "2027-01-05" } };
+  };
+  const rr = await cancelSub({ email: "reg@x.com", by: "טלי" }, dr, NOW, "2027-01-05");
+  const after = JSON.parse(dr.st.hash[SUB_HASH]["reg@x.com"]);
+  check("חיוב שנכנס באמצע ביטול נשמר (החיוב האחרון והמונה)", rr.status === 200 && after.lastCharge === "2027-01-03" && after.n === 9, JSON.stringify(after));
+  check("והביטול נרשם עליו", after.cancelledAt === "2027-01-05");
+}
+{
+  // ביטול בלי cancelledAt מדף התשלום: היום בישראל שהועבר, ולא היום ב-UTC
+  const dc = fullLog(fakeDeps({ pay: { status: 200, json: { ok: true } } }));
+  dc.st.hash[SUB_HASH] = { "reg@x.com": mkSub(G) };
+  await cancelSub({ email: "reg@x.com", by: "טלי" }, dc, "2026-12-09T22:30:00.000Z", "2026-12-10");
+  check("בלי cancelledAt: היום בישראל", JSON.parse(dc.st.hash[SUB_HASH]["reg@x.com"]).cancelledAt === "2026-12-10");
+}
+{
+  // חבילת חצי שנה עם הוראה חודשית פתוחה: מהמסך נעצרת ההוראה, מהאפליקציה לא
+  const half = { ...G, plan: "half", recurringId: "777" };
+  const dh2 = fullLog(fakeDeps());
+  dh2.st.hash[SUB_HASH] = { "reg@x.com": mkSub(half) };
+  let rh = await cancelSub({ email: "reg@x.com", by: "טלי", src: "app" }, dh2, NOW, "2026-12-10");
+  check("חבילה מהאפליקציה: 409, ודף התשלום לא נשאל", rh.status === 409 && !dh2.st.paid);
+  rh = await cancelSub({ email: "reg@x.com", by: "טלי" }, dh2, NOW, "2026-12-10");
+  const hrec = JSON.parse(dh2.st.hash[SUB_HASH]["reg@x.com"]);
+  check("חבילה מהמסך: ההוראה נעצרת", rh.status === 200 && rh.json.order === true && hrec.orderStoppedAt === "2026-12-10" && hrec.orderStoppedBy === "טלי");
+  check("והחבילה עצמה לא נוגעה: בלי ביטול, בלי קיצור, בלי וואטסאפ", !hrec.cancelledAt && hrec.paidUntil === G.paidUntil && !(dh2.st.notes || []).length);
+  rh = await cancelSub({ email: "reg@x.com", by: "טלי" }, dh2, NOW, "2026-12-11");
+  check("ופעם שנייה: 409", rh.status === 409);
+  const dh3 = fullLog(fakeDeps());
+  dh3.st.hash[SUB_HASH] = { "reg@x.com": mkSub({ ...G, plan: "half", recurringId: "" }) };
+  rh = await cancelSub({ email: "reg@x.com", by: "טלי" }, dh3, NOW, "2026-12-10");
+  check("חבילה בלי הוראה: 409", rh.status === 409 && !dh3.st.paid);
+}
+{
+  // מונה הצילומים של החבילה מתחלף בכל חודש
+  const hr = { plan: "half", lastCharge: "2026-12-03", paidUntil: "2027-06-18" };
+  const k1 = subPhotoKey("a@x.com", hr, "2026-12-20");
+  const k2 = subPhotoKey("a@x.com", hr, "2027-01-02");
+  const k3 = subPhotoKey("a@x.com", hr, "2027-01-03");
+  const k4 = subPhotoKey("a@x.com", hr, "2027-03-10");
+  check("חבילה: אותו חודש, אותו מונה", k1 === k2);
+  check("חבילה: חודש חדש, מונה חדש", k2 !== k3 && k3 !== k4);
+  const mr = { lastCharge: "2026-12-03", paidUntil: "2027-01-18" };
+  check("מנוי חודשי: המונה לפי החיוב, כמו קודם", subPhotoKey("a@x.com", mr, "2026-12-20") === subPhotoKey("a@x.com", mr, "2027-01-10"));
+}
+{
+  // חיוב ראשון: tagged נכתב באותה כתיבה, בלי כתיבה שנייה
+  const dt = fakeDeps(); let hsets = 0;
+  const orig = dt.cmd; dt.cmd = async (a) => { if (a[0] === "HSET") hsets++; return orig(a); };
+  await handleCharge({ ...GOOD, email: "reg@x.com" }, dt, NOW);
+  check("חיוב ראשון: כתיבה אחת, ו-tagged בפנים", hsets === 1 && JSON.parse(dt.st.hash[SUB_HASH]["reg@x.com"]).tagged === true, String(hsets));
+}
 
 console.log(`\n${pass} עברו, ${fail} נכשלו\n`);
 process.exit(fail ? 1 : 0);

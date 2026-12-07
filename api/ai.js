@@ -139,15 +139,26 @@ export default async function handler(req, res) {
         // 2026. המונה של התוכנית אינו נגע ואינו נספר בזמן המנוי. v8.10, ראה api/_sub.js.
         let sub = null;
         if (uid) { try { const rec = parseSubRec(await redis(base, token, "HGET", SUB_HASH, uid)); if (subOpen(rec, israelDay())) sub = rec; } catch (e) { sub = null; } }
+        // v9.08, החלטת רון: **עד יום 70 נספרים צילומי התוכנית, ומיום 71 המכסה של המנוי.**
+        // מי שקנתה מנוי ביום 56 לא מאבדת את מה שנשאר לה מ-70 של התוכנית. היום בתוכנית מגיע
+        // מהאפליקציה (x-prog-day). מי ששולחת יום לא נכון מקבלת לכל היותר את 70 של התוכנית,
+        // ומי שגמרה אותם לפני יום 70 עוברת למכסה של המנוי.
         if (sub) {
-          photoCounter = subPhotoKey(uid, sub);
+          const pd = parseInt(String(req.headers["x-prog-day"] || ""), 10);
+          if (pd >= 1 && pd <= 70) {
+            const progHad = Number(await redis(base, token, "GET", photoKey)) || 0;
+            if (progHad < PHOTO_LIMIT) { sub = null; photoHad = progHad; }
+          }
+        }
+        if (sub) {
+          photoCounter = subPhotoKey(uid, sub, israelDay());
           photoHad = Number(await redis(base, token, "GET", photoCounter)) || 0;
           if (photoHad >= SUB_PHOTO_LIMIT) {
             res.setHeader("x-photo-count", String(photoHad));
             return res.status(429).json({ error: "limit", scope: "photos", message: SUB_PHOTO_MSG });
           }
         } else {
-          photoHad = Number(await redis(base, token, "GET", photoKey)) || 0;
+          photoHad = photoHad || Number(await redis(base, token, "GET", photoKey)) || 0;
           if (photoHad >= PHOTO_LIMIT) {
             res.setHeader("x-photo-count", String(photoHad));
             return res.status(429).json({ error: "limit", scope: "photos", message: "סיימת את צילומי הארוחה לתקופת הליווי 💜 מכאן תמיד אפשר לתאר לי בטקסט מה אכלת ואני אעריך עבורך את הערכים." });

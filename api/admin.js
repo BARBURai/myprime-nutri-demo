@@ -142,7 +142,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "9.07";
+const ADMIN_VERSION = "9.08";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -2234,7 +2234,10 @@ JSON בלבד, בלי שום טקסט אחר:
         declinedAt: subRec.declinedAt || "", cancelSrc: subRec.cancelSrc || "", endedAt: subRec.endedAt || "",
         nextCharge: recPlan(subRec) === "half" || !/^\d{4}-\d{2}-\d{2}$/.test(String(subRec.lastCharge || "")) ? "" : subAddMonth(subRec.lastCharge),
         cancelledBy: subRec.cancelledBy || "", payEmail: subRec.payEmail || "", matched: subRec.matched || "",
-        photoKey: subPhotoKey(pendingBySheetEmail[w.email] || w.email, subRec),
+        photoKey: subPhotoKey(pendingBySheetEmail[w.email] || w.email, subRec, today),
+        // v9.08: חבילת חצי שנה שנקנתה בזמן שהוראת הקבע החודשית עוד רצה. הכפתור בכרטיס עוצר אותה.
+        orderOpen: recPlan(subRec) === "half" && !!subRec.recurringId && !subRec.orderStoppedAt,
+        orderStoppedAt: subRec.orderStoppedAt || "",
       } : null,
       until,
       // מבצע בלאק נובמבר, v8.44.

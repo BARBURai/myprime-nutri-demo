@@ -385,7 +385,33 @@ const CHECKS = [
         if (!withCont && (l.ended || !old)) bad.push(`אחרי הסוף בלי cont: ended=${l.ended} old=${old}`);
         await context.close();
       }
-      return { ok: bad.length === 0, detail: bad.join(" · ") || "10 ימים: כרטיס, מסך בהקשה וקישורי תשלום · 5 ימים: מסך מלא עם מספרים, פעם אחת · 20 ימים, מנויה ובלי cont: כלום · אחרי הסוף: ההצעה, ובלי cont הנוסח הישן" };
+      // 6. v9.08: כפתור החזרה של הטלפון סוגר את המסך המלא, והאפליקציה נשארת פתוחה.
+      // ובמכשיר שהאחסון בו חסום, המסך אינו קופץ שוב אחרי שנסגר.
+      {
+        const { context, page, errors } = await openApp(browser, device, { day: 60, accessExtra: { cont: { track: "smart", end: endIn(5) } }, beforeLoad: (c) => c.addInitScript(() => {
+          const orig = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (k, v) { if (k === "mp_cont_offer_seen_v1") throw new Error("blocked"); return orig.call(this, k, v); };
+        }) });
+        await noFast(page);
+        if ((await look(page)).alt !== 1) bad.push("חזרה: המסך המלא לא נפתח");
+        await page.goBack().catch(() => {}); await page.waitForTimeout(500);
+        let l = await look(page);
+        if (l.alt || l.win) bad.push("חזרה לא סגרה את המסך");
+        if (!(await page.locator('[data-tut="contcard"]').count())) bad.push("אחרי החזרה האפליקציה לא על המסך");
+        await page.waitForTimeout(800);
+        l = await look(page);
+        if (l.alt || l.win) bad.push("אחסון חסום: המסך קפץ שוב אחרי שנסגר");
+        if (errors.length) bad.push("שגיאה: " + errors[0]);
+        await context.close();
+      }
+      // 7. v9.08: אחרי הסוף, התאריך עם השנה, והמאוחר מבין סוף התוכנית לסוף המנוי.
+      {
+        const dmy = (y) => y.slice(8, 10) + "." + y.slice(5, 7) + "." + y.slice(0, 4);
+        const { context, page } = await openApp(browser, device, { day: 120, accessExtra: { allowed: false, reason: "expired", cont: { track: "smart", end: endIn(-40) }, hadSub: { until: endIn(-4), plan: "monthly" } } });
+        if (!(await page.locator(`text=הגישה שלך לאפליקציה הסתיימה ב-${dmy(endIn(-4))}`).count())) bad.push("אחרי הסוף עם מנוי: התאריך אינו של סוף המנוי עם השנה");
+        await context.close();
+      }
+      return { ok: bad.length === 0, detail: bad.join(" · ") || "10 ימים: כרטיס, מסך בהקשה וקישורי תשלום · 5 ימים: מסך מלא עם מספרים, פעם אחת · 20 ימים, מנויה ובלי cont: כלום · אחרי הסוף: ההצעה, ובלי cont הנוסח הישן · חזרה סוגרת, אחסון חסום לא חוזר · תאריך הסיום לפי המנוי ועם שנה" };
     },
   },
   {

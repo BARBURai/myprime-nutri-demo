@@ -1363,6 +1363,44 @@ CHECKS.push({
   },
 });
 
+// **v9.08: חבילת חצי שנה עם הוראה חודשית שנשארה פתוחה.** שני הצדדים: עם הוראה פתוחה יש
+// כפתור עצירה ולא כפתור ביטול, ואחרי שנעצרה אין כפתור ויש שורה.
+CHECKS.push({
+  name: "חבילת חצי שנה: עצירת ההוראה החודשית",
+  async run(browser, device) {
+    const SUB = { status: "active", plan: "half", paidUntil: "2027-06-18", lastCharge: "2026-12-03", count: 1, cancelledAt: "", payEmail: "", matched: "email", orderOpen: true, orderStoppedAt: "" };
+    const o = await open(browser, device, (d) => { d.women[0].sub = SUB; return d; });
+    const alerts = [];
+    o.page.on("dialog", (dlg) => alerts.push(dlg.message()));
+    await o.ctx.route("**/api/**", (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      let b = {}; try { b = JSON.parse(route.request().postData() || "{}"); } catch (e) {}
+      if (!b.subCancel) return route.fallback();
+      o.posts.push(b);
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, order: true, paidUntil: "2027-06-18", saved: true }) });
+    });
+    await o.page.locator('[data-open="lior5066@gmail.com"]').first().click();
+    await o.page.waitForTimeout(400);
+    const card = await o.page.locator(".card.open").innerText();
+    const nOrder = await o.page.locator(".card.open [data-suborder]").count();
+    const nCancel = await o.page.locator(".card.open [data-subcancel]").count();
+    if (nOrder) await o.page.locator(".card.open [data-suborder]").first().click();
+    await o.page.waitForTimeout(500);
+    await o.ctx.close();
+    const o2 = await open(browser, device, (d) => { d.women[0].sub = { ...SUB, orderOpen: false, orderStoppedAt: "2026-12-10" }; return d; });
+    await o2.page.locator('[data-open="lior5066@gmail.com"]').first().click();
+    await o2.page.waitForTimeout(400);
+    const card2 = await o2.page.locator(".card.open").innerText();
+    const nOrder2 = await o2.page.locator(".card.open [data-suborder]").count();
+    await o2.ctx.close();
+    const ok = card.includes("עדיין פתוחה") && nOrder === 1 && nCancel === 0
+      && alerts.some((m) => m.startsWith("לעצור את הוראת הקבע החודשית")) && alerts.some((m) => m.includes("ההוראה החודשית נעצרה") && m.includes("18.06.2027"))
+      && o.posts.filter((p) => p.subCancel === "lior5066@gmail.com").length === 1
+      && nOrder2 === 0 && card2.includes("הוראה חודשית נעצרה") && card2.includes("10.12.2026") && !o.errors.length && !o2.errors.length;
+    return { ok, detail: `פתוחה ${card.includes("עדיין פתוחה")} · כפתור עצירה ${nOrder} · ביטול ${nCancel} · חלוניות ${alerts.length} · אחרי ${nOrder2} / ${card2.includes("הוראה חודשית נעצרה")} · שגיאות ${o.errors[0] || o2.errors[0] || "אין"}` };
+  },
+});
+
 // **כפתור ההודעה אחרי ביטול. v8.14.** מופיע רק במנוי שבוטל, ומעתיק את הנוסח שרון אישר עם השם
 // ועם התאריך. ובמנוי פעיל הוא אינו קיים, כי שם היא עוד לא ביטלה.
 CHECKS.push({

@@ -37,7 +37,7 @@ check("והיא בין התלויות של האפקט", /\}, \[popupOpen, modal,
 head("חזרה סוגרת אותן, וכל אחת כמו כפתור הביטול שלה");
 
 // המאזין נרשם פעם אחת ולכן אינו רואה ערכים חדשים. אותו דפוס של modalRef.
-check("המצב נקרא דרך ref ולא מתוך הסגירה", /popupRef\.current = \{ lockMsg, futureConfirm, futureData, favPrompt, notifyPrompt, replyPop, tour \};/.test(src));
+check("המצב נקרא דרך ref ולא מתוך הסגירה", /popupRef\.current = \{ lockMsg, futureConfirm, futureData, favPrompt, notifyPrompt, replyPop, tour, contOpen \};/.test(src));
 check("החלוניות נבדקות לפני חלון ההוספה", src.indexOf("if (P.lockMsg)") < src.indexOf("if (modalRef.current && addBackRef.current"));
 check("lockMsg", /if \(P\.lockMsg\) \{ setLockMsg\(null\); pushSentinel\(\); return; \}/.test(src));
 check("שני אישורי הימים העתידיים", /if \(P\.futureConfirm\) \{ setFutureConfirm\(false\);/.test(src) && /if \(P\.futureData\) \{ setFutureData\(false\);/.test(src));
@@ -63,7 +63,8 @@ check("לחיצה שאין לה מה לסגור מועברת הלאה", /else if
 check("והיא מועברת רק כשהרשומה הייתה שלנו", /const wasOurs = sentinelRef\.current;/.test(src));
 check("ולפני כן נבדקו כל השכבות", src.indexOf('else if (tabRef.current !== "day") setTab("day");') < src.indexOf("else if (wasOurs)"));
 // כל שכבה שנסגרה בלי ששום מצב השתנה חייבת לדחוף רשומה חדשה, אחרת הלחיצה הבאה יוצאת.
-check("סגירת חלונית דוחפת רשומה חדשה", (src.match(/pushSentinel\(\); return; \}/g) || []).length === 7);
+check("סגירת חלונית דוחפת רשומה חדשה", (src.match(/pushSentinel\(\); return; \}/g) || []).length === 8);
+check("v9.08: מסך מסלולי ההמשך נסגר בחזרה, וברשימת החלוניות", /if \(P\.contOpen\) \{ setContOpen\(false\); pushSentinel\(\); return; \}/.test(src) && /notifyPrompt \|\| replyPop \|\| tour \|\| contOpen\);/.test(src));
 check("ופונקציה אחת עושה את זה", /const pushSentinel = \(\) => \{ try \{ window\.history\.pushState\(\{ mp: 1 \}, ""\); sentinelRef\.current = true; \} catch \(e\) \{\} \};/.test(src));
 
 head("ומה שלא זז");

@@ -2015,6 +2015,9 @@ function render(){
     var rows = half ? [['שולם ב-', il(s.lastCharge)]] : [['חיוב אחרון', il(s.lastCharge)], ['מספר חיובים', String(s.count)]];
     if (s.cancelledAt) rows.push(['בוטל', il(s.cancelledAt)+(s.cancelledBy?' · '+s.cancelledBy:'')]);
     if (s.declinedAt && s.status !== "ended") rows.push(['חיוב נכשל', il(s.declinedAt)]);
+    // v9.08: קנתה חבילה בזמן שהמנוי החודשי רץ, ונשארה לה הוראת קבע חודשית בקארדקום.
+    if (half && s.orderOpen) rows.push(['הוראה חודשית בקארדקום', 'עדיין פתוחה']);
+    if (half && s.orderStoppedAt) rows.push(['הוראה חודשית נעצרה', il(s.orderStoppedAt)]);
     if (s.payEmail && s.payEmail !== w.email && s.payEmail !== w.pendingEmail) rows.push(['שילמה עם המייל', s.payEmail]);
     var L = (DATA && DATA.aiLimits) || {};
     var ai = w.ai || {};
@@ -2022,6 +2025,7 @@ function render(){
     return '<div class="statebox">'+
       '<div class="sthead">'+esc(subLabel(s))+': '+esc(subStateText(s))+'</div>'+
       rows.map(function(r){ return '<div class="stline"><span>'+esc(r[0])+'</span><b>'+esc(r[1])+'</b></div>'; }).join("")+
+      (half && s.orderOpen && s.status !== "ended" ? '<button class="btn" data-suborder="'+esc(w.email)+'" data-subuntil="'+esc(s.paidUntil)+'">עצירת ההוראה החודשית</button>' : '')+
       (s.status === "active" && !half ? '<button class="btn" data-subcancel="'+esc(w.email)+'" data-subuntil="'+esc(s.nextCharge || s.paidUntil)+'">ביטול מנוי</button>' : '')+
       (s.status === "cancelled" ? '<button class="btn" data-copy="'+esc(subCancelMsg(w))+'">העתקת הודעה אליה</button>' : '')+
     '</div>';
@@ -2129,6 +2133,7 @@ function render(){
       if(L.field === "email") return pre + 'שינתה לה את כתובת המייל מ-'+esc(L.from)+' ל-'+esc(L.to);
       if(L.field === "sub" && L.plan !== "half" && L.next) return pre + (Number(L.n) === 1 ? 'קנתה מנוי חודשי' : 'חיוב חודשי מספר '+esc(L.n)+' עבר')+' · החיוב הבא ב-'+esc(il(L.next));
       if(L.field === "sub") return pre + (L.plan === "half" ? 'קנתה חבילת חצי שנה' : 'חיוב במנוי החודשי'+(L.n?' מספר '+esc(L.n):''))+' · גישה עד '+esc(il(L.to));
+      if(L.field === "sub_cancel" && L.order) return pre + 'עצרה את ההוראה החודשית בקארדקום · החבילה לא השתנתה';
       if(L.field === "sub_cancel") return pre + (L.src === "cardcom" ? 'המנוי בוטל בקארדקום' : L.src === "app" ? 'ביטלה את המנוי מהאפליקציה' : 'ביטלה את המנוי מהמסך')+' · פתוח עד '+esc(il(L.to));
       if(L.field === "sub_renew") return pre + (L.res === "ok" ? 'חידשה אחרי ביטול · נשלחה אליה הודעת הפעלה בוואטסאפ' : 'חידשה אחרי ביטול · הודעת ההפעלה בוואטסאפ לא נשלחה: '+(L.res === "not_found" ? 'לא נמצאה במניצ\'ט' : 'מניצ\'ט לא ענה'));
       if(L.field === "sub_tell") { var wt = L.kind === "decline" ? 'הודעת חיוב שנכשל' : 'הודעת ביטול'; return pre + (L.res === "ok" ? 'נשלחה אליה '+wt+' בוואטסאפ' : (L.kind === "decline" ? 'הודעת החיוב שנכשל' : 'הודעת הביטול')+' בוואטסאפ לא נשלחה: '+(L.res === "not_found" ? 'לא נמצאה במניצ\'ט' : 'מניצ\'ט לא ענה')); }
@@ -3316,6 +3321,26 @@ function render(){
         if(d && d.ok) return load().then(render);
         el.disabled=false; el.textContent="שיוך";
       }).catch(function(){ alert("השיוך נכשל. אפשר לנסות שוב בעוד רגע."); el.disabled=false; el.textContent="שיוך"; });
+  }; });
+  // v9.08: עצירת הוראת קבע חודשית שנשארה פתוחה אצל מי שקנתה חבילת חצי שנה. החבילה לא נוגעת.
+  app.querySelectorAll("[data-suborder]").forEach(function(el){ el.onclick=function(){
+    var em=el.getAttribute("data-suborder"), until=el.getAttribute("data-subuntil");
+    if(!confirm("לעצור את הוראת הקבע החודשית שנשארה לה בקארדקום?\n\nחבילת חצי השנה שלה לא משתנה, ונשארת פעילה עד "+il(until)+".")) return;
+    el.disabled=true; el.textContent="עוצרת...";
+    fetch("/api/admin?key="+encodeURIComponent(KEY),{method:"POST",headers:{"content-type":"application/json"},
+      body:JSON.stringify({subCancel:em, by:WHO})})
+      .then(function(r){ return r.json().catch(function(){ return null; }); })
+      .then(function(d){
+        if(d && d.ok){
+          alert("ההוראה החודשית נעצרה. לא יהיו חיובים חודשיים נוספים.\n\nהחבילה שלה נשארת פעילה עד "+il(d.paidUntil||until)+"."+(d.saved===false?"\n\nההוראה נעצרה בדף התשלום, אבל הכרטיס כאן לא התעדכן. כדאי לרענן.":""));
+          return load().then(render);
+        }
+        var why = d && d.error === "no_sub_at_pay" ? "אין לה הוראה בדף התשלום."
+                : d && d.error === "half_no_cancel" ? "אין לה הוראה חודשית פתוחה."
+                : "העצירה נכשלה: דף התשלום או קארדקום לא ענו.";
+        alert(why+"\n\nשום דבר לא השתנה. אפשר לנסות שוב בעוד כמה דקות.");
+        el.disabled=false; el.textContent="עצירת ההוראה החודשית";
+      }).catch(function(){ alert("העצירה נכשלה.\n\nשום דבר לא השתנה. אפשר לנסות שוב בעוד כמה דקות."); el.disabled=false; el.textContent="עצירת ההוראה החודשית"; });
   }; });
   app.querySelectorAll("[data-subcancel]").forEach(function(el){ el.onclick=function(){
     var em=el.getAttribute("data-subcancel"), until=el.getAttribute("data-subuntil");
