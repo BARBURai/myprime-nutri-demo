@@ -7,7 +7,7 @@
 //   node qa/endsync-check.mjs
 
 import adminHandler from "../api/admin.js";
-import { endTargets, endSync, MC_END_FIELD, END_SENT_KEY } from "../api/_endsync.js";
+import { endTargets, endSync, noonIL, MC_END_FIELD, END_SENT_KEY } from "../api/_endsync.js";
 import { readFileSync } from "node:fs";
 
 const KEY = "test-admin-key";
@@ -117,12 +117,12 @@ const w = writes();
 ok(w.length === 2, "שתי כתיבות (א ו-ב), קיבלתי " + w.length);
 ok(w.every((x) => x.body.field_id === MC_END_FIELD), "לשדה סוף גישה");
 const byId = Object.fromEntries(w.map((x) => [x.body.subscriber_id, x.body.field_value]));
-ok(byId.sub1 === untilOf("a@x.com"), "סמארט: התאריך הוא until של מסך הניהול");
-ok(byId.sub2 === untilOf("b@x.com"), "360: התאריך הוא until של מסך הניהול");
+ok(byId.sub1 === noonIL(untilOf("a@x.com")), "סמארט: התאריך הוא until של מסך הניהול");
+ok(byId.sub2 === noonIL(untilOf("b@x.com")), "360: התאריך הוא until של מסך הניהול");
 ok(!w.some((x) => x.body.subscriber_id === "sub3"), "קג'אבי לא נכתבת");
 ok(!w.some((x) => x.body.subscriber_id === "sub4"), "גישה שנגמרה לפני יותר מ-30 יום לא נכתבת");
 ok(r.body.notFound === 1, "אחת לא נמצאה במניצ'ט");
-ok(store.hash[END_SENT_KEY]["972500000001"] === byId.sub1, "נשמר מה שנכתב");
+ok(store.hash[END_SENT_KEY]["972500000001"] === untilOf("a@x.com"), "נשמר מה שנכתב");
 ok(String(store.hash[END_SENT_KEY]["972500000005"]).startsWith("nf:"), "מי שלא נמצאה נשמרת עם סימון");
 
 // 3. ריצה שנייה בלי שינוי: אין פנייה למניצ'ט
@@ -135,7 +135,7 @@ mcLog = [];
 await adminHandler({ method: "POST", query: { key: KEY }, headers: {}, body: { email: "b@x.com", by: "טלי", until: "2027-03-01" } }, mkRes());
 mcLog = [];
 r = await cron();
-ok(writes().length === 1 && writes()[0].body.field_value === "2027-03-01", "הארכה של המשרד נכתבת, ורק היא");
+ok(writes().length === 1 && writes()[0].body.field_value === "2027-03-01T12:00:00+02:00", "הארכה של המשרד נכתבת, ורק היא");
 
 // 5. תקלה במניצ'ט: לא נשמר, ומנוסה שוב
 await adminHandler({ method: "POST", query: { key: KEY }, headers: {}, body: { email: "a@x.com", by: "טלי", until: "2027-04-01" } }, mkRes());
@@ -172,7 +172,21 @@ ok(o.written === 4 && o.left === 6, "עד התקרה בריצה, והשאר בר
 const t = endTargets([{ phone: "1", newApp: true, start: "x", until: "2027-01-01" }, { phone: "1", newApp: true, start: "x", until: "2027-02-01" }], "2026-12-07");
 ok(t["1"] === "2027-02-01", "אותו טלפון: התאריך המאוחר");
 
-// 10. בכל שעה ב-vercel.json
+// 10. 12:00 שעון ישראל, חורף וקיץ, ובשדה מסוג תאריך ושעה
+ok(MC_END_FIELD === 15235599, "השדה סוף גישה לתוכנית");
+ok(noonIL("2027-01-11") === "2027-01-11T12:00:00+02:00", "חורף: +02");
+ok(noonIL("2027-04-03") === "2027-04-03T12:00:00+03:00", "קיץ: +03");
+
+// 11. הסדר: קודם הקרובה לסיום, ואחריהן מי שכבר סיימה, מהאחרונה
+const ord = [];
+const mix = [["1", "2027-03-01"], ["2", "2026-12-01"], ["3", "2026-12-10"], ["4", "2026-11-20"], ["5", "2026-12-08"]]
+  .map(([p, u]) => ({ phone: p, newApp: true, start: "x", until: u }));
+await endSync({ women: mix, today: "2026-12-07", sent: {}, find: async (p) => { ord.push(p); return { ok: true, id: p }; }, write: async () => true });
+ok(ord.join(",") === "5,3,1,2,4", "סדר: " + ord.join(","));
+const capped = await endSync({ women: mix, today: "2026-12-07", sent: {}, cap: 2, live: false, find: async () => ({}), write: async () => true });
+ok(capped.sample[0].until === "2026-12-08", "גם בתצוגה: הקרובה ראשונה");
+
+// 12. בכל שעה ב-vercel.json
 const vj = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
 ok(vj.crons.some((c) => c.path === "/api/admin?endsync" && /^\d+ \* \* \* \*$/.test(c.schedule)), "משימה מתוזמנת בכל שעה");
 

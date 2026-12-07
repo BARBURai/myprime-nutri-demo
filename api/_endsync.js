@@ -17,7 +17,19 @@
 // **תקלה אינה נשמרת**, ולכן היא מנוסה שוב בריצה הבאה. אישה שלא נמצאה במניצ'ט נשמרת עם
 // סימון, כדי שלא תיבדק שוב כל שעה, ותיבדק שוב כשהתאריך שלה ישתנה.
 
-export const MC_END_FIELD = 15235487;
+// מסוג תאריך ושעה, 12:00 שעון ישראל, כמו תאריך ההתחלה. v9.10 (השדה הראשון, 15235487, היה
+// תאריך בלבד, ורון ביקש שעה).
+export const MC_END_FIELD = 15235599;
+
+// "2027-01-11" ל-"2027-01-11T12:00:00+02:00", עם ההפרש של ישראל באותו יום (חורף +02, קיץ +03).
+export function noonIL(ymd) {
+  const d = new Date(ymd + "T12:00:00Z");
+  const tz = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Jerusalem", timeZoneName: "shortOffset" })
+    .formatToParts(d).find((x) => x.type === "timeZoneName").value;
+  const m = /GMT([+-])(\d+)/.exec(tz);
+  const h = m ? m[2].padStart(2, "0") : "02";
+  return `${ymd}T12:00:00${m ? m[1] : "+"}${h}:00`;
+}
 export const END_SENT_KEY = "mc:endsent";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -50,6 +62,12 @@ export async function endSync({ women, today, sent, find, write, cap = 150, live
     const was = String((sent && sent[p]) || "");
     return was !== targets[p] && was !== "nf:" + targets[p];
   });
+  // הסדר, רון: קודם מי שעוד בפנים, מהקרובה לסיום, ואחריהן מי שכבר סיימה, מהאחרונה.
+  changed.sort((a, b) => {
+    const A = targets[a], B = targets[b], fa = A >= today, fb = B >= today;
+    if (fa !== fb) return fa ? -1 : 1;
+    return fa ? (A < B ? -1 : A > B ? 1 : 0) : (A > B ? -1 : A < B ? 1 : 0);
+  });
   const out = { targets: phones.length, changed: changed.length, written: 0, notFound: 0, failed: 0, left: 0, store: {}, sample: [] };
   if (!live) {
     out.left = changed.length;
@@ -64,7 +82,7 @@ export async function endSync({ women, today, sent, find, write, cap = 150, live
     if (!f || !f.ok) { out.failed++; continue; }
     if (!f.id) { out.notFound++; out.store[p] = "nf:" + targets[p]; continue; }
     let ok = false;
-    try { ok = await write(f.id, targets[p]); } catch (e) { ok = false; }
+    try { ok = await write(f.id, noonIL(targets[p])); } catch (e) { ok = false; }
     if (ok) { out.written++; out.store[p] = targets[p]; } else out.failed++;
   }
   return out;
