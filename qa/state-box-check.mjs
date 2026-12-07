@@ -97,7 +97,32 @@ const helpers = `
 `;
 // **`entryOf` נמשך מהקובץ ולא מועתק לכאן**, בדיוק כמו שתי האחרות, כי העתק היה
 // נסחף בעריכה הראשונה. זו המלכודת שכל הבדיקות כאן קיימות כדי למנוע.
-const mod = new Function("return (function(){" + helpers + grab("stateBox") + grab("histBox") + grab("entryOf") + "return { stateBox, histBox, entryOf }; })()")();
+const mod = new Function("return (function(){" + helpers + grab("stateBox") + grab("subStateText") + grab("histBox") + grab("entryOf") + "return { stateBox, histBox, entryOf }; })()")();
+
+// v8.99: שורות היומן של המנוי, עם מי ואיך. נמשכות מהמסך.
+{
+  const lh = `
+  const esc = (s) => String(s == null ? "" : s);
+  const il = (s) => { const p = String(s || "").match(/^(\\d{4})-(\\d{2})-(\\d{2})$/); return p ? p[3] + "." + p[2] + "." + p[1] : String(s || ""); };
+  const stamp = () => "03.12.2026 10:00";
+  const mcHistText = () => ""; const freezeLogText = () => ""; const freezeEndText = () => "";
+  `;
+  const logLines = new Function("return (function(){" + lh + grab("logOldBtn") + grab("logLines") + "return logLines; })()")();
+  const one = (L) => logLines({ log: [{ at: "2026-12-03T10:00:00Z", ...L }] });
+  const has = (L, t) => one(L).includes(t);
+  console.log("\nv8.99: שורות היומן של המנוי");
+  check("קנתה מנוי חודשי", has({ by: "דף התשלום", field: "sub", n: 1, plan: "monthly", to: "2027-01-18", next: "2027-01-03" }, "03.12.2026 10:00 · דף התשלום · קנתה מנוי חודשי · החיוב הבא ב-03.01.2027"));
+  check("חיוב חודשי מספר 2", has({ by: "דף התשלום", field: "sub", n: 2, plan: "monthly", to: "2027-02-18", next: "2027-02-03" }, "דף התשלום · חיוב חודשי מספר 2 עבר · החיוב הבא ב-03.02.2027"));
+  check("ביטלה מהאפליקציה", has({ by: "היא עצמה", field: "sub_cancel", src: "app", to: "2027-01-03" }, "היא עצמה · ביטלה את המנוי מהאפליקציה · פתוח עד 03.01.2027"));
+  check("ביטלה מהמסך", has({ by: "טלי", field: "sub_cancel", src: "admin", to: "2027-01-03" }, "טלי · ביטלה את המנוי מהמסך · פתוח עד 03.01.2027"));
+  check("בוטל בקארדקום", has({ by: "קארדקום", field: "sub_cancel", src: "cardcom", to: "2027-01-03" }, "קארדקום · המנוי בוטל בקארדקום · פתוח עד 03.01.2027"));
+  check("נשלחה הודעת ביטול", has({ by: "מערכת", field: "sub_tell", kind: "cancel", res: "ok" }, "מערכת · נשלחה אליה הודעת ביטול בוואטסאפ"));
+  check("הודעה שלא נשלחה, מניצ'ט לא ענה", has({ by: "מערכת", field: "sub_tell", kind: "cancel", res: "failed" }, "מערכת · הודעת הביטול בוואטסאפ לא נשלחה: מניצ'ט לא ענה"));
+  check("הודעה שלא נשלחה, לא נמצאה", has({ by: "מערכת", field: "sub_tell", kind: "cancel", res: "not_found" }, "לא נשלחה: לא נמצאה במניצ'ט"));
+  check("הודעת חיוב שנכשל", has({ by: "מערכת", field: "sub_tell", kind: "decline", res: "ok" }, "מערכת · נשלחה אליה הודעת חיוב שנכשל בוואטסאפ"));
+  check("המנוי הסתיים והתגית ירדה", has({ by: "מערכת", field: "sub_end", plan: "monthly", untagged: true }, "מערכת · המנוי הסתיים · תגית המנוי הוסרה במניצ'ט"));
+  check("ניסיון שנכשל", has({ by: "היא עצמה", field: "sub_selffail" }, "היא עצמה · ניסיון ביטול מהאפליקציה נכשל"));
+}
 
 console.log("\nהמסך והשער אינם יכולים לחלוק");
 // **זו הבדיקה שהסעיף הזה קיים בשבילה.** אותה אישה, שני קבצים, אותה תשובה.
@@ -218,7 +243,15 @@ console.log("\nשורה לכל דבר שיש לה, v8.29");
   const base = { start: "2026-10-25", state: { open360Base: true, allowed: true, end360: "2027-01-02", product: "360" } };
   check("SMART נקרא SMART", mod.stateBox({ ...base, solo: 10 }).includes("<span>SMART</span><b>25.10.2026 עד 02.01.2027</b>"));
   check("סולו 6 נקרא 'סולו 6'", mod.stateBox({ ...base, solo: 6 }).includes("<span>סולו 6</span>"));
-  check("מנוי פעיל מקבל שורה משלו", mod.stateBox({ ...base, sub: { paidUntil: "2026-11-16" }, state: { ...base.state, subOn: true } }).includes("<span>מנוי חודשי</span><b>פעיל עד 16.11.2026</b>"));
+  // v8.99: הסטטוס לפי הטבלה שרון אישר, וגם אחרי שהמנוי הסתיים.
+  const sb = (sub) => mod.stateBox({ ...base, sub, state: { ...base.state, subOn: true } });
+  check("מנוי פעיל מקבל שורה משלו", sb({ status: "active", paidUntil: "2026-11-16", nextCharge: "2026-11-01" }).includes("<span>מנוי חודשי</span><b>פעיל · החיוב הבא ב-01.11.2026</b>"));
+  check("בוטל מהאפליקציה", sb({ status: "cancelled", paidUntil: "2026-11-01", cancelledAt: "2026-10-20", cancelSrc: "app" }).includes("<b>בוטל ב-20.10.2026 מהאפליקציה · פתוח עד 01.11.2026</b>"));
+  check("בוטל מהמסך, עם השם", sb({ status: "cancelled", paidUntil: "2026-11-01", cancelledAt: "2026-10-20", cancelSrc: "admin", cancelledBy: "טלי" }).includes("<b>בוטל ב-20.10.2026 מהמסך, טלי · פתוח עד 01.11.2026</b>"));
+  check("בוטל בקארדקום", sb({ status: "cancelled", paidUntil: "2026-11-01", cancelledAt: "2026-10-20", cancelSrc: "cardcom", cancelledBy: "קארדקום" }).includes("<b>בוטל ב-20.10.2026 בקארדקום · פתוח עד 01.11.2026</b>"));
+  check("חיוב נכשל", sb({ status: "active", paidUntil: "2026-11-16", declinedAt: "2026-11-01" }).includes("<b>החיוב של 01.11.2026 לא עבר · הגישה תיסגר ב-16.11.2026 אם החיוב לא יעבור עד אז</b>"));
+  check("חבילת חצי שנה", sb({ status: "active", plan: "half", paidUntil: "2027-04-01" }).includes("<span>חבילת חצי שנה</span><b>פעילה עד 01.04.2027</b>"));
+  check("מנוי שהסתיים", sb({ status: "ended", paidUntil: "2026-11-16", endedAt: "2026-11-17" }).includes("<b>הסתיים ב-17.11.2026</b>"));
   check("הקפאה עם תאריך חזרה", mod.stateBox({ start: "2026-09-06", frozen: true, freeze: { back: "2026-11-01" }, state: { allowed: false, reason: "frozen", product: "360" } }).includes("<b>בהקפאה, חוזרת 01.11.2026</b>"));
   check("קונת הקורס לבדו אינה מקבלת שורת 360", !mod.stateBox({ glowFull: true, state: { allowed: true, product: "glow", glowSource: "paid", glowOpen: true, endGlow: "2027-10-01" } }).includes("מיי פריים 360"));
 }

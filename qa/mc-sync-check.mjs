@@ -439,8 +439,9 @@ async function stageA(sheetCells, serverCells, opts = {}) {
   const months = await stageA({ "חודשי גישה נוספים": "3" }, { "חודשי גישה נוספים": "6" });
   const months0 = await stageA({ "חודשי גישה נוספים": "3" }, null);
   // מ-v8.47 התשובה נושאת את סוף הגישה (photoUntil), ולכן רואים בה שה-6 של השרת גבר על ה-3.
-  const noPU = (r) => { const { photoUntil, ...o } = r; return strip(o); };
-  ck("חודשים נוספים: הגבוה מבין השניים", months.allowed === true && noPU(months) === noPU(months0) && months.photoUntil > months0.photoUntil, strip(months));
+  // ומ-v8.88 גם `cont.end`, שהוא אותו יום אחרון, למסלולי ההמשך.
+  const noPU = (r) => { const { photoUntil, cont, ...o } = r; return strip(o); };
+  ck("חודשים נוספים: הגבוה מבין השניים", months.allowed === true && noPU(months) === noPU(months0) && months.photoUntil > months0.photoUntil && months.cont.end === months.photoUntil, strip(months));
   const smartSheet = await stageA({ SOLO10WEEK: "TRUE" }, {});
   ck("SMART בגיליון בלבד, בשבוע 3: נכנסת", smartSheet.allowed === true, strip(smartSheet));
   const noServer = await stageA({ "GLOW-FULL": "TRUE" }, null);

@@ -93,8 +93,15 @@ export async function paidUnregistered(rpost, now = Date.now(), { clean = false 
     if (member || now - paid > PAY_KEEP_DAYS * 86400000) { drop.push(email); return; }
     if (now - paid < PAY_WAIT_MIN * 60000) return;
     const fromRows = pickFromRows(mine);
+    // v8.84: קונה חוזרת, שיש לה תאריך התחלה ישן. המייל אומר את זה ולא "אין לה תאריך".
+    let oldStart = "";
+    for (const c of Object.values(mine)) {
+      const t = c && typeof c === "object" ? trackOf(c) : null;
+      if (t && t.start && t.start > oldStart) oldStart = t.start;
+    }
     out.push({ email, paidAt: rec.paidAt, product: rec.product || "", order: rec.order || "",
-      name: rec.name || fromRows.name, phone: rec.phone || fromRows.phone, alerted: !!rec.alerted });
+      name: rec.name || fromRows.name, phone: rec.phone || fromRows.phone, alerted: !!rec.alerted,
+      ...(oldStart ? { oldStart } : {}) });
   });
   if (clean && drop.length) { try { await rpost(["HDEL", PAY_LOG, ...drop]); } catch (e) {} }
   out.sort((a, b) => a.paidAt.localeCompare(b.paidAt));
@@ -118,7 +125,11 @@ export function alertMail(w, chatUrl) {
   const subject = `שילמה ולא נרשמה: ${w.email}`;
   // המוצר לפני התאריך, v8.51. רון: "אני לא רואה מה היא רכשה".
   const what = w.product ? `על ${w.product} ` : "";
-  const line = `שילמה ${what}ב-${t.date} בשעה ${t.time}, ועד עכשיו אין לה תאריך התחלה במניצ'ט, ולכן היא לא יכולה להיכנס לאפליקציה.`;
+  // v8.84, הנוסח שרון אישר ב-01.12.2026: "סעיף אחד אני מאשר".
+  const old = /^\d{4}-\d{2}-\d{2}$/.test(String(w.oldStart || "")) ? w.oldStart.split("-").reverse().join(".") : "";
+  const line = old
+    ? `שילמה ${what}ב-${t.date} בשעה ${t.time}, ותאריך ההתחלה שלה במניצ'ט ישן (${old}), ולכן היא לא יכולה להיכנס לאפליקציה.`
+    : `שילמה ${what}ב-${t.date} בשעה ${t.time}, ועד עכשיו אין לה תאריך התחלה במניצ'ט, ולכן היא לא יכולה להיכנס לאפליקציה.`;
   const who = [w.name, w.email, w.phone].filter(Boolean).map(escHtml).join(" · ");
   const html = `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6">` +
     `<p><b>${who}</b></p><p>${escHtml(line)}</p>` +

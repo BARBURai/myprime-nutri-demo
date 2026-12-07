@@ -20,6 +20,7 @@ import { cleanEmail } from "./_email.js";
 import { readBonus, ensureCode, PROMO360_START, PROMO360_MONTHS } from "./_ref.js";
 import { fetchSheetText, findCols, SMART_COLS, accessEnd, canonStart } from "./_sheet.js";
 import { MC_BYEMAIL, MC_DIFFS, mcShadowKey, diffFields, liveRefresh } from "./_mcsync.js";
+import { SUB_HASH, parseRec as parseSubRec, recPlan, addMonthIso as subAddMonth } from "./_sub.js";
 // ===== תקרת המתנה ל-Upstash, 3 שניות לפנייה. v7.45 =====
 //
 // **כל פנייה כאן כבר עטופה ב-try/catch שנכשל לצד הפתוח**, ולכן תקלה אינה נועלת אישה.
@@ -317,6 +318,7 @@ export default async function handler(req, res) {
   let serverOnly = null; // מה שהשרת יודע עליה כשהגיליון אינו מחזיק אותה. v7.88.
   let ovrFrom = ""; // הכתובת שבגיליון, כשהשורה נמצאה לפי הטלפון. v8.03.
   let serverPhones = []; // הטלפונים של השורות שלה בשרת, לשאלה החיה במניצ'ט. v8.79.
+  let subRawP = null; // v9.08: קריאת המנוי, במקביל לגיליון ולא אחריו.
   try {
     // המשיכה עצמה, וביטול המטמון שבתוכה, עברו ל-`_sheet.js` כדי שעותק אחד ישרת את כל
     // הנשים לדקה. **הקריאה נכשלת לצד הפתוח:** בלי Redis או בתקלה שלו היא מושכת מגוגל
@@ -327,6 +329,9 @@ export default async function handler(req, res) {
     // הקריאה של ההשוואה מול מניצ'ט יוצאת כאן, במקביל לגיליון. v7.67. תקלה בה נבלעת.
     const mcOn = !!(process.env.MC_SYNC_SECRET && RU && RT && !redis.stalled());
     const mcRawP = mcOn ? redis(RU, RT, "HGET", MC_BYEMAIL, lookFor).catch(() => undefined) : null;
+    // v9.08: גם המנוי יוצא כאן, במקביל לגיליון. עד כאן הוא חיכה לכל השאר, וזו הייתה עוד
+    // המתנה של כ-0.2 שניות בכל פתיחה. תקלה בו נבלעת ומטופלת למטה כמו קודם.
+    subRawP = (RU && RT && !redis.stalled()) ? redis(RU, RT, "HGET", SUB_HASH, email).catch(() => undefined) : null;
     const text = await fetchSheetText(sheetUrl, redis.stalled() ? null : RU, RT);
     const lines = text.split(/\r?\n/);
 
@@ -642,6 +647,33 @@ export default async function handler(req, res) {
       if (Number.isFinite(gmo) && gmo > 0) glowMonths = gmo;
     }
   } catch (e) { /* fall through to the sheet */ }
+  // **מנוי חודשי מדף התשלום. v8.10.** נקרא לפי הכתובת שהיא נכנסת איתה, כי שם `api/_sub.js`
+  // שומר אותו. **ותקלה בקריאה אינה סוגרת אותה:** היא מסמנת את התשובה `degraded`, והבדיקה
+  // החוזרת באפליקציה לעולם אינה מוציאה אישה על תשובה כזאת. ראה v7.74.
+  let subUntil = "";
+  let subPlan = "";
+  let subNext = "";
+  let subCancelled = "";
+  let subDeclined = "";
+  let subRead = true;
+  {
+    const RUs = process.env.UPSTASH_REDIS_REST_URL, RTs = process.env.UPSTASH_REDIS_REST_TOKEN;
+    if (RUs && RTs) {
+      try {
+        const raw = subRawP ? await subRawP : await redis(RUs, RTs, "HGET", SUB_HASH, email);
+        if (raw === undefined) subRead = false;
+        const rec = parseSubRec(raw);
+        if (rec && rec.paidUntil) {
+          subUntil = String(rec.paidUntil); subPlan = recPlan(rec);
+          // v8.99: לשורה בפרופיל. החיוב הבא, ואם בוטל.
+          subCancelled = rec.cancelledAt ? String(rec.cancelledAt) : "";
+          if (subPlan !== "half" && !subCancelled && /^\d{4}-\d{2}-\d{2}$/.test(String(rec.lastCharge || ""))) subNext = subAddMonth(rec.lastCharge);
+          // v9.01: חיוב שנכשל, לשורה בפרופיל. רק במנוי חודשי שלא בוטל.
+          if (subPlan !== "half" && !subCancelled && rec.declinedAt) subDeclined = String(rec.declinedAt).slice(0, 10);
+        }
+      } catch (e) { subRead = false; }
+    }
+  }
   const startSunday = parseDateToSunday(clerkStart || startStr);
   const startDate = startSunday ? ymd(startSunday) : null;
   // **מבצע בלאק נובמבר. v8.44.** רון: "החודשים נספרים עם מועד ההתחלה... עם מועד ההתחלה בפועל
@@ -689,7 +721,7 @@ export default async function handler(req, res) {
   // לדעת אם צריך לתפוס אותו בכלל.
   const facts = {
     startSunday, cancelled, clerkBlocked, clerkUntil, freeze,
-    extraMonths, solo, glowFull, glowPaid, glowSolo, glowMonths,
+    extraMonths, solo, glowFull, glowPaid, glowSolo, glowMonths, subUntil,
     bonusMonths: ref ? ref.months : 0,
     bonusDays: ref ? ref.days : 0,
     promoUntil,
@@ -711,11 +743,17 @@ export default async function handler(req, res) {
   // וההכרעה הסופית, עכשיו עם שעון הקורס בידיים.
   facts.glowStart = glowStart;
   const decision = decideAccess(facts);
-  const glowOnly = decision.glowOnly;
+  // **מסך הקורס בלבד, ולא "הקורס פתוח לה".** מנויה שקנתה גם את הקורס מקבלת את התוכנית, ואסור
+  // לסמן אותה `glowonly`, אחרת סרטוני התוכנית נחסמים לה. v8.10.
+  const glowOnly = decision.product === "glow";
   // **הקורס המלא נפתח לה ביום 1 ולא לפניו.** לפני זה היא מקבלת בדיוק את מה שיש
   // לה חוץ ממנו: שלושת שיעורי המתנה אם סומנו לה, ואחרת שום דבר מגלו. זה נוסע
   // בשדה `glowFull` עצמו, ולכן המסכים באפליקציה נסגרים מאליהם בלי מסלול נוסף.
   const glowFullNow = decision.glowFullOpen;
+  // **מסלולי ההמשך. v8.88.** מה שהאפליקציה צריכה כדי לדעת מתי להציע: המסלול שלה ויום
+  // הגישה האחרון. **לכולן חוץ מקונת הקורס לבדו**, החלטת רון 02.12.2026. בלי תאריך התחלה
+  // אין ממה לספור, ואין הצעה.
+  const contOf = (end) => (startDate && !glowOnly && end) ? { track: solo === 10 ? "smart" : (solo === 6 || solo === 12) ? "solo" : "360", end } : null;
   // **שאלה חיה במניצ'ט לפני חסימה. v8.79.** ביטול או גישה שנגמרה אצל מי שיש לה שורה בשרת:
   // אולי מניצ'ט כבר השתנה ולא שלח. השורה מתעדכנת, וההכרעה כולה מחושבת מחדש באותם כללים.
   // **הקפאה אינה נשאלת**, כי היא של המשרד. ראה `liveRefresh` ב-`api/_mcsync.js`.
@@ -737,10 +775,10 @@ export default async function handler(req, res) {
         await redis(RUx, RTx, "DEL", `glowfull:${email}`);
       } catch (e) { /* ניקוי שנכשל לעולם אינו משנה את התשובה לאישה */ }
     }
-    const degraded = !overridesRead;
+    const degraded = !overridesRead || !subRead;
     if (decision.reason === "frozen") return res.status(200).json({ allowed: false, reason: "frozen", configured: true, back: (freeze && freeze.back) || "", degraded });
     if (decision.reason === "cancelled") return res.status(200).json({ allowed: false, reason: "cancelled", configured: true, degraded });
-    return res.status(200).json({ allowed: false, reason: "expired", configured: true, startDate, degraded });
+    return res.status(200).json({ allowed: false, reason: "expired", configured: true, startDate, degraded, cont: contOf(decision.accessEnd), hadSub: subUntil ? { until: subUntil, plan: subPlan } : null });
   }
 
   // 3) optional max-2-concurrent-devices check
@@ -824,5 +862,5 @@ export default async function handler(req, res) {
 
   // `freeze` travels on so the diary can leave the frozen days out of her day strip and
   // label the days before them for what they are. Nothing of hers is deleted.
-  return res.status(200).json({ allowed: true, reason: "ok", configured: true, startDate, phone, glow, glowFull: glowFullNow, glowSoon: decision.glowSoon, glowSoonSolo: !!decision.glowSoonSolo, product: glowOnly ? "glow" : "360", photoUntil: decision.open360 ? (decision.accessEnd || "") : "", ref: ref && ref.code && !glowOnly ? { code: ref.code, friends: ref.friends, months: ref.months, via: ref.via, until: decision.end360 } : null, replies, freeze: freeze ? { from: freeze.from || "", back: freeze.back || "", origStart: freeze.origStart || "" } : null });
+  return res.status(200).json({ allowed: true, reason: "ok", configured: true, startDate, phone, glow, glowFull: glowFullNow, glowSoon: decision.glowSoon, glowSoonSolo: !!decision.glowSoonSolo, product: glowOnly ? "glow" : "360", sub: decision.subOn ? { until: subUntil, plan: subPlan, next: subNext, declined: subDeclined, cancelled: subCancelled } : null, cont: decision.open360Base ? contOf(decision.accessEnd) : null, photoUntil: decision.open360Base ? (decision.accessEnd || "") : "", ref: ref && ref.code && !glowOnly ? { code: ref.code, friends: ref.friends, months: ref.months, via: ref.via, until: decision.end360 } : null, replies, freeze: freeze ? { from: freeze.from || "", back: freeze.back || "", origStart: freeze.origStart || "" } : null });
 }

@@ -11,8 +11,9 @@ import { DecodeHintType, BarcodeFormat } from "@zxing/library";
 import { RECIPES } from "./recipes";
 import { SWEETS } from "./sweets";
 import IosInstallWalk from "./features/IosInstallWalk";
+import { searchFaq, markParts, snippet as faqSnippet } from "./features/faqSearch";
 import { CHECKIN_GROUPS, CHECKIN_TASKS, activeTasks } from "./checkins";
-import { ContentDayCard, ContentModule, contentForDay, usageSummary } from "./content/ContentModule";
+import { ContentDayCard, ContentModule, contentForDay, usageSummary, strengthWorkoutsDone, videoLessonsDone } from "./content/ContentModule";
 import { GLOW_STARTED_KEY, hasGlow, glowStarted } from "./content/glow";
 import { applyContentOrder } from "./content/data";
 import { labelName } from "../lib/catfilter.js";
@@ -29,6 +30,11 @@ function aiHeaders(reqId) {
   // **מזהה לבקשה, כדי שניסיון חוזר על אותה תמונה לא ייספר פעמיים.** הוא נוצר פעם
   // אחת לכל צילום, ונשלח שוב כשהקשר נפל והאפליקציה שולחת אותו מחדש. ראה v7.36.
   if (reqId) h["x-request-id"] = reqId;
+  // v9.08: היום בתוכנית, כדי שמנויה עד יום 70 תיספר במונה הצילומים של התוכנית. ראה api/ai.js.
+  try {
+    const sd = localStorage.getItem("myprime_start_date") || "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(sd)) { const n = programDayNumber(sd, ymd(new Date())); if (n >= 1 && n <= 400) h["x-prog-day"] = String(n); }
+  } catch (e) {}
   return h;
 }
 // שם אקראי קצר לבקשה. crypto קיים בכל דפדפן שהאפליקציה תומכת בו, ויש נפילה רכה.
@@ -409,8 +415,21 @@ function ilDate(d) {
   return `${HE_DAYS_FULL[t.getUTCDay()]}, ${t.getUTCDate()} ב${HE_MONTHS[t.getUTCMonth()]}`;
 }
 
+// v9.03: אחרי שבוע 10, נשות סמארט ומנויות מקבלות "אחרי 10 השבועות", כי אין להן ליווי.
+// רון: "אחרי 10 השבועות לסמארט ולמנויות". 360 בלי מנוי נשארת עם הנוסח הישן.
+// נקרא מהמכשיר, ממה שהשער כתב בכניסה האחרונה (`myprime_cont`, `myprime_sub_info`).
+function afterTenLabel() {
+  try {
+    const sub = JSON.parse(localStorage.getItem("myprime_sub_info") || "null");
+    if (sub && sub.until) return "אחרי 10 השבועות";
+    const c = JSON.parse(localStorage.getItem("myprime_cont") || "null");
+    if (c && c.track === "smart") return "אחרי 10 השבועות";
+  } catch (e) {}
+  return "שלב הליווי הסתיים";
+}
+
 function phaseLabel(week, dow) {
-  if (week > 10) return "שלב הליווי הסתיים";
+  if (week > 10) return afterTenLabel();
   return `שבוע ${week}, יום ${dow === 0 ? 7 : dow}`;
 }
 
@@ -768,7 +787,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-const VERSION = "8.82";
+const VERSION = "9.08";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
@@ -1955,7 +1974,7 @@ function PreStartScreen({ name, startDate, glow = false, glowSoon = false, glowS
   );
 }
 
-function DayScreen({ date, setDate, today = TODAY, log, targets, dailyTarget, profile, activityLog, waterByDate, setWaterForDate, onWater, stepsByDate, onEditSteps, editEntry, deleteEntry, onRecommend, onAddCalorie, checkins, onOpenCheckin, onOpenCollection, onOpenSummary, stepAction, onStepSetup, tipsSeen, onTipsSeen, onStartTour, onStepsHelp, onOpenContent, onOpenOnboard, weightNow = 0, catchupDue = false, onOpenCatchup, introLock = false, overlayOpen = false, glow = false, freeze = null }) {
+function DayScreen({ date, setDate, today = TODAY, log, targets, dailyTarget, profile, activityLog, waterByDate, setWaterForDate, onWater, stepsByDate, onEditSteps, editEntry, deleteEntry, onRecommend, onAddCalorie, checkins, onOpenCheckin, onOpenCollection, onOpenSummary, stepAction, onStepSetup, tipsSeen, onTipsSeen, onStartTour, onStepsHelp, onOpenContent, onOpenOnboard, weightNow = 0, catchupDue = false, onOpenCatchup, introLock = false, overlayOpen = false, glow = false, freeze = null, contLeft = null, onOpenCont }) {
   const dayLog = log.filter((e) => e.date === date);
   // הרשימה מוצגת לפי סדר ההזנה, וזו ברירת המחדל. משתתפת ביקשה לראות אותה לפי
   // הארוחה, כדי לדעת מה אכלה מתי. הבחירה נזכרת על המכשיר שלה, כי מי שמעדיפה
@@ -2139,6 +2158,7 @@ function DayScreen({ date, setDate, today = TODAY, log, targets, dailyTarget, pr
         </div>
       ) : (
       <div onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} style={{ padding: "0 16px" }}>
+        {contLeft !== null && <ContSlimCard daysLeft={contLeft} onOpen={onOpenCont} />}
         {CONTENT_ENABLED && (contentForDay(week, dow)
           ? <ContentDayCard week={week} dow={dow} C={C} font={fontStack} onOpen={onOpenContent} glow={glow} />
           : (
@@ -2784,6 +2804,7 @@ function ProfileScreen({ profile, setProfile, targets, curWeight, latestIsBase, 
       </div>
 
       {refInfo && refInfo.code && <RefCard refInfo={refInfo} startDate={profile.startDate} />}
+      <SubCard gateEmail={gateEmail} />
 
       <div style={{ background: C.bg, borderRadius: 14, padding: 14, marginBottom: 8 }}>
         <div onClick={() => setBaseOpen(!baseOpen)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }}>
@@ -3135,11 +3156,14 @@ const PHOTO_HEADSUP_MSG = "הערה קטנה ממני אלייך 💜 שימי �
 // לא אמר כלום. lubazalkover, 02.11.2026, תמונה מ-Google Photos שכנראה שמורה רק בענן.
 const PHOTO_UNREAD_MSG = "התמונה לא נטענה. אם היא שמורה רק בענן, למשל ב-Google Photos, אפשר לשמור אותה קודם בטלפון ולנסות שוב, או לצלם ישירות מהמצלמה.";
 const PHOTO_END_MSG = "סיימת את צילומי הארוחה לתקופת הליווי 💜 מכאן תמיד אפשר לתאר לי בטקסט מה אכלת ואני אעריך עבורך את הערכים.";
+// **מנויה חודשית בתוקף מצלמת גם אחרי יום 70.** החלטת רון, 12 באוקטובר 2026. השער כותב את
+// סוף המנוי בכל כניסה, והתקרה של 30 בחודש נאכפת בשרת (api/ai.js). v8.10.
 // **ומ-v8.47 הצילום פתוח כל עוד הגישה פתוחה**, ולא נסגר ביום 70. החלטת רון, 10.11.2026. השער
 // כותב את סוף הגישה בכל כניסה. **התקרה של 70 צילומים לכל התוכנית נשארת**, ונאכפת בשרת.
 function photoEnded(startDate) {
   if (programDayNumber(startDate, TODAY) <= 70) return false;
   try { const pu = localStorage.getItem("myprime_photo_until") || ""; if (pu && TODAY <= pu) return false; } catch (e) {}
+  try { const u = localStorage.getItem("myprime_sub_until") || ""; if (u && TODAY <= u) return false; } catch (e) {}
   return true;
 }
 function bumpPhotosToday() {
@@ -4061,7 +4085,8 @@ function AddModal({ state, close, commit, removeAndClose, favorites, recents, on
   };
   const sendAiImage = async (base64, mediaType) => {
     if (aiLoading) return;
-    // Meal photos are available only during the 10-week program (days 1-70). After that: text only.
+    // Meal photos are available only during the 10-week program (days 1-70), or to a woman on
+    // the monthly subscription. After that: text only.
     if (photoEnded(startDate)) {
       setStep("ai");
       setAiMsgs((m) => [...m, { role: "assistant", text: PHOTO_END_MSG }]);
@@ -4079,8 +4104,10 @@ function AddModal({ state, close, commit, removeAndClose, favorites, recents, on
       setAiApi([...apiMsgs, { role: "assistant", content: r.raw }]);
       setAiMsgs((m) => [...m, { role: "assistant", text: r.reply }]);
       if (r.done && r.items.length) finishItems(r.items);
-      // Gentle nudges only on a real (non-limited) photo analysis.
-      if (!r.limited) {
+      // Gentle nudges only on a real (non-limited) photo analysis, and only inside the
+      // programme: after day 70 the one photographing is on the monthly subscription, whose
+      // cap is 30 a month and not the 70 this message speaks of. v8.10.
+      if (!r.limited && programDayNumber(startDate, TODAY) <= 70) {
         const todayN = bumpPhotosToday();
         let nudge = todayN === 3;
         if (r.photoCount && r.photoCount >= 35 && !photoHeadsup35Seen()) { nudge = true; markPhotoHeadsup35(); }
@@ -5130,7 +5157,173 @@ function CalorieGoalModal({ current, onClose, onAdd }) {
   );
 }
 
-function AccessGate({ status, reason, email, setEmail, name, setName, onSubmit, onRetry, msg, notice, attempts = 0, agree, setAgree, backDate = "" }) {
+// ── מסלולי ההמשך, שלב 2, v8.89 ──────────────────────────────────────────────
+// ההצעה באפליקציה למסיימות. השער מחזיר `cont: { track, end }`, ו-end הוא יום הגישה
+// האחרון. כרטיס צר בראש המסך מ-14 ימים לפני הסוף, המסך המלא פעם אחת מ-7 ימים לפני,
+// ואחרי הסוף המסך המלא במקום "הגישה הסתיימה". **מי שיש לה מנוי פעיל אינה רואה כלום.**
+// הקופי אושר על ידי רון והשותפים, 01.12 ו-02.12.2026, מילה במילה.
+const CONT_CARD_DAYS = 14;
+const CONT_SCREEN_DAYS = 7;
+const CONT_ANIM_DAYS = 2; // שלושת הימים האחרונים: 2, 1, 0
+const CONT_SEEN_KEY = "mp_cont_offer_seen_v1";
+const CONT_WA = `https://wa.me/972547304177?text=${encodeURIComponent("יש לי שאלה לגבי מסלולי ההמשך")}`;
+function contDaysLeft(end, today) {
+  if (!end || !today) return null;
+  return Math.round((parseDay(end) - parseDay(today)) / 86400000);
+}
+// v9.08, החלטת רון: עם השנה. מי שהגישה שלה נגמרה לפני חודשים ראתה תאריך בלי שנה.
+function contDdMm(d) { const t = parseDay(d); return `${pad2(t.getUTCDate())}.${pad2(t.getUTCMonth() + 1)}.${t.getUTCFullYear()}`; }
+// רק מספר מכובד מוצג. v8.93, החלטת רון: אחרי שלושת הקבועים באים הישגים חלופיים, כל
+// אחד רק מעל הרף שלו. פחות משלושה בסך הכל: הגרסה בלי מספרים. יותר משישה: שישה הראשונים.
+function contLongestStreak(checkins, startDate, today) {
+  if (!startDate || !checkins || !today) return 0;
+  let best = 0, cur = 0;
+  for (let d = startDate; d <= today; d = addDays(d, 1)) {
+    if (checkins[d] && checkins[d]._done) { cur++; if (cur > best) best = cur; }
+    else if (dowOf(d) !== 0 && d !== today) cur = 0;
+  }
+  return best;
+}
+function contStats(checkins, log, startDate, today, stepsByDate) {
+  const days = Object.values(checkins || {});
+  const medals = days.filter((x) => x && x._done).length;
+  // v8.90, החלטת רון: אימוני כוח לפי סרטוני האימון שהפעילה, ולא לפי הסימון ביומן.
+  // וימי יומן הם ימים שמילאה בהם משהו ביומן המעקב, גם אם לא סיימה אותו.
+  const strength = strengthWorkoutsDone();
+  const filled = (v) => v !== undefined && v !== null && v !== "" && v !== false;
+  const diary = days.filter((x) => x && Object.keys(x).some((k) => !k.startsWith("_") && filled(x[k]))).length;
+  const all = [
+    { n: medals, label: "מדליות", ok: medals >= 10 },
+    { n: diary, label: "ימי יומן", ok: diary >= 14 },
+    { n: strength, label: "אימונים", ok: strength >= 6 },
+  ];
+  let trophies = 0;
+  if (startDate && today) for (let w = 1; w <= 10; w++) if (weekTrophyEarned(checkins || {}, startDate, w, today)) trophies++;
+  const steps = Object.values(stepsByDate || {}).reduce((a, v) => a + (Number(v) > 0 ? Number(v) : 0), 0);
+  const streak = contLongestStreak(checkins, startDate, today);
+  const lessons = videoLessonsDone();
+  all.push(
+    { n: trophies, label: "גביעים", ok: trophies >= 2 },
+    { n: steps.toLocaleString("en-US"), label: "צעדים", ok: steps >= 200000 },
+    { n: streak, label: "ימים ברצף", ok: streak >= 7 },
+    { n: lessons, label: "שיעורים", ok: lessons >= 50 },
+  );
+  const got = all.filter((s) => s.ok);
+  return got.length >= 3 ? got.slice(0, 6) : [];
+}
+function contPayUrl(plan, info) {
+  const h = typeof location !== "undefined" ? location.hostname : "";
+  const prod = h === "app.myprime.co.il" || h === "myprime-nutri-demo.vercel.app";
+  const base = prod ? "https://pay.myprime.co.il" : "https://myprime-pay-git-dev-barburais-projects.vercel.app";
+  const q = new URLSearchParams();
+  if (info.email) q.set("email", info.email);
+  if (info.phone) q.set("phone", info.phone);
+  if (info.first) q.set("first", info.first);
+  if (info.last) q.set("last", info.last);
+  const qs = q.toString();
+  return `${base}/${plan === "half" ? "half-299" : "monthly-smart1"}${qs ? "?" + qs : ""}`;
+}
+
+function ContSlimCard({ daysLeft, onOpen }) {
+  const anim = daysLeft <= CONT_ANIM_DAYS;
+  return (
+    <div data-tut="contcard" onClick={onOpen} role="button" aria-label="הטבה מיוחדת למסיימות התוכנית"
+      className={anim ? "cont-pulse" : ""}
+      style={{ position: "relative", overflow: "hidden", background: "linear-gradient(120deg,#E0507A,#B34FC8 60%,#8C4FD6)", borderRadius: 14, padding: "7px 10px", marginBottom: 10, cursor: "pointer", display: "flex", alignItems: "center", gap: 8, fontFamily: fontStack }}>
+      <span className={anim ? "cont-wiggle" : ""} style={{ fontSize: 20, lineHeight: 1, flexShrink: 0 }}>🎁</span>
+      <span style={{ flex: 1, minWidth: 0, fontSize: 13.5, fontWeight: 800, color: "#fff", textAlign: "right", lineHeight: 1.3 }}>הטבה מיוחדת למסיימות התוכנית בלבד</span>
+      <span style={{ flexShrink: 0, background: "#fff", color: "#A8425C", fontSize: 13, fontWeight: 800, borderRadius: 999, padding: "4px 11px" }}>להצצה</span>
+      {anim && <span className="cont-shine" />}
+    </div>
+  );
+}
+
+// variant: "win" (לפני הסוף, עם מספרים) · "alt" (לפני הסוף, בלי מספרים) · "ended" (אחרי הסוף)
+function ContOffer({ variant, name, end, stats, pay, onClose, onLater, onPaid }) {
+  const first = (name || "").trim().split(/\s+/)[0] || "";
+  const pre = first ? `${first}, ` : "";
+  const P = { ink: "#3A2B30", brand: "#D45D79", deep: "#A8425C", purple: "#7E4FB5", line: "#F1E4E7" };
+  const para = { fontSize: 17, lineHeight: 1.55, margin: "0 0 12px", color: P.ink };
+  const hl = { color: P.purple, fontWeight: 700 };
+  const btn = (outline) => ({ display: "block", width: "100%", textAlign: "center", background: outline ? "#fff" : P.brand, color: outline ? P.deep : "#fff", fontSize: 18, fontWeight: 700, borderRadius: 14, padding: 14, border: outline ? `2px solid ${P.brand}` : "none", boxShadow: outline ? "none" : "0 4px 12px rgba(212,93,121,.35)", textDecoration: "none", boxSizing: "border-box", fontFamily: fontStack });
+  const recap = stats && stats.length > 0 && (
+    <p data-cont="stats" style={{ ...para, margin: "14px 0 16px" }}>
+      <b style={{ display: "block", marginBottom: 2 }}>הנה כמה דברים חשובים שהשגת עד כה:</b>
+      {stats.map((s, i) => <span key={s.label}>{i > 0 && " · "}<b style={{ color: P.brand, whiteSpace: "nowrap" }}>{s.n} {s.label}</b></span>)}
+    </p>
+  );
+  const Ck = () => <span style={{ flex: "none", width: 22, height: 22, borderRadius: "50%", background: P.brand, color: "#fff", fontSize: 14, display: "flex", alignItems: "center", justifyContent: "center", marginTop: 1 }}>✓</span>;
+  const inc = ["כל האימונים והשיעורים, לחזור אליהם מתי שבא לך", "יומן המעקב, המשימות והמדליות", "מצלמת ארוחה ומקבלת ניתוח תוך שניות", "תזכורת בכל ערב למלא את היומן, שלא נותנת להרגל להתפוגג"];
+  const port = <img src="/anat.jpg" alt="ענת הראל" style={{ width: 150, height: 150, borderRadius: "50%", objectFit: "cover", objectPosition: "50% 12%", display: "block", margin: "0 auto 8px", border: "4px solid #fff", boxShadow: "0 4px 14px rgba(168,66,92,.25)", background: "#eee" }} />;
+  const until = <div style={{ textAlign: "center", fontSize: 17, fontWeight: 700, color: P.deep, margin: "-4px 0 6px" }}>הגישה שלך לאפליקציה פתוחה עד {contDdMm(end)}</div>;
+  const h1 = { fontSize: 27, lineHeight: 1.25, margin: "4px 0 10px", textAlign: "center", color: P.ink, fontWeight: 700 };
+  return (
+    <div data-cont={variant} style={{ position: variant === "ended" ? "relative" : "absolute", inset: variant === "ended" ? undefined : 0, flex: variant === "ended" ? 1 : undefined, zIndex: 60, background: "#FAF3F4", overflowY: "auto", WebkitOverflowScrolling: "touch", fontFamily: fontStack, direction: "rtl", textAlign: "right" }}>
+      <div style={{ padding: "22px 20px 28px", maxWidth: 480, margin: "0 auto" }}>
+        {variant !== "ended" && <div onClick={onClose} role="button" style={{ fontSize: 15, color: P.deep, textAlign: "left", marginBottom: 6, cursor: "pointer" }}>✕ סגירה</div>}
+        {port}
+        {variant === "win" && (<>
+          <div style={h1}>{pre}תסתכלי איזו דרך עשית 💜</div>
+          {until}
+          <p style={{ ...para, textAlign: "center", margin: "4px 0 0" }}>עוד שבוע, ולפני שהוא נגמר רציתי לעצור איתך רגע.</p>
+          {recap}
+          <p style={para}>עשית מהלך חשוב ביותר לעבר איכות החיים שאת מאחלת לעצמך! אני בטוחה שכבר עכשיו יש לך הרגלים וכלים שרכשת, ואני מזכירה לך שהחלק החשוב הוא <span style={hl}>להתמיד בתרגול, כדי להמשיך ולראות תוצאות.</span></p>
+          <p style={para}>בעקבות פניות רבות של בוגרות התוכנית שביקשו להמשיך, יצרתי מסלולי המשך שמיועדים רק למי שעוברת את כל התהליך:</p>
+        </>)}
+        {variant === "alt" && (<>
+          <div style={h1}>{pre}הדרך שלך רק מתחילה 💜</div>
+          {until}
+          <p style={{ ...para, marginTop: 14 }}>לא הספקת הכל? אני מבינה לגמרי ❤️ לפעמים העומס בחיים מקשה עלינו. זה רק אומר שהתהליך שלך עדיין נמשך, וזה מעולה.</p>
+          <p style={para}>בדיוק בשביל זה יצרתי מסלולי המשך: <span style={hl}>כל התכנים, האימונים והכלים נשארים פתוחים לך, בקצב שלך,</span> כדי שתוכלי להשלים את מה שפספסת ולהמשיך מכאן.</p>
+        </>)}
+        {variant === "ended" && (<>
+          <div style={h1}>{pre}הגישה שלך לאפליקציה הסתיימה ב-{contDdMm(end)}<span style={{ color: P.purple, display: "block", fontSize: 25, marginTop: 6 }}>רוצה להמשיך ליהנות מכל התכנים והאפליקציה? 💜</span></div>
+          <p style={{ ...para, marginTop: 14 }}>כל מה שבנית כאן מחכה לך: היומן, המדליות וההרגלים שרכשת. ואני מזכירה לך שהחלק החשוב הוא <span style={hl}>להתמיד בתרגול, כדי להמשיך ולראות תוצאות.</span></p>
+          <p style={para}>בשביל זה יצרתי מסלולי המשך שמיועדים רק לבוגרות התוכנית:</p>
+        </>)}
+        <div style={{ background: "#fff", borderRadius: 16, padding: "12px 16px", margin: "8px 0 18px", border: `1px solid ${P.line}` }}>
+          {inc.map((t) => <div key={t} style={{ fontSize: 16.5, padding: "6px 0", display: "flex", gap: 10, alignItems: "flex-start", color: P.ink, lineHeight: 1.45 }}><Ck /><span>{t}</span></div>)}
+        </div>
+        <div style={{ background: "#fff", borderRadius: 18, padding: 16, margin: "0 0 14px", border: `2.5px solid ${P.brand}`, position: "relative" }}>
+          <span style={{ position: "absolute", top: -13, right: 16, background: P.brand, color: "#fff", fontSize: 13.5, fontWeight: 700, borderRadius: 999, padding: "4px 12px" }}>המשתלם ביותר</span>
+          <div style={{ fontSize: 17, fontWeight: 700, marginBottom: 6, color: P.ink }}>חבילת חצי שנה</div>
+          <div style={{ fontSize: 30, fontWeight: 800, color: P.ink }}>299 ₪</div>
+          <div style={{ fontSize: 15, margin: "4px 0 12px", lineHeight: 1.45, color: P.ink }}>במקום 414 ₪ בתשלום חודשי · <b>חוסכת 115 ₪</b><br /><b>299 ₪ על כל חצי השנה</b>, אפשר בתשלומים<br />בסוף חצי השנה החבילה לא מתחדשת מעצמה, ותוכלי לבחור אם להמשיך</div>
+          <a data-cont="pay-half" href={contPayUrl("half", pay)} target="_blank" rel="noopener noreferrer" style={btn(false)}>כן, אני ממשיכה לחצי שנה</a>
+        </div>
+        <div style={{ background: "#fff", borderRadius: 18, padding: 16, margin: "0 0 14px", border: `1.5px solid ${P.line}` }}>
+          <div style={{ fontSize: 17, fontWeight: 700, marginBottom: 6, color: P.ink }}>חודשי</div>
+          <div style={{ fontSize: 30, fontWeight: 800, color: P.ink }}>69 ₪ <span style={{ fontSize: 17, fontWeight: 400 }}>לחודש</span></div>
+          <div style={{ fontSize: 15, margin: "4px 0 12px", lineHeight: 1.45, color: P.ink }}>בהוראת קבע. מתחדש אוטומטית כל חודש, עד שתבטלי.<br />בלי התחייבות. ביטול בלחיצה, מתוך הפרופיל.</div>
+          <a data-cont="pay-monthly" href={contPayUrl("monthly", pay)} target="_blank" rel="noopener noreferrer" style={btn(true)}>כן, אני ממשיכה במנוי חודשי</a>
+        </div>
+        <div style={{ marginTop: 18, textAlign: "center" }}>
+          <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8, color: P.ink }}>יש לך שאלה?</div>
+          <a href={CONT_WA} target="_blank" rel="noopener noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: 8, background: "#25D366", color: "#fff", fontSize: 16.5, fontWeight: 700, borderRadius: 999, padding: "11px 20px", textDecoration: "none" }}><MessageCircle size={18} /> לשאלה בוואטסאפ</a>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 12, margin: "20px 0 6px" }}>
+          <img src="/anat.jpg" alt="" style={{ width: 56, height: 56, borderRadius: "50%", objectFit: "cover", objectPosition: "50% 12%", border: "3px solid #fff", boxShadow: "0 2px 8px rgba(0,0,0,.15)" }} />
+          <span style={{ fontSize: 24, fontWeight: 700, color: P.deep, fontStyle: "italic" }}>ענת הראל 💜</span>
+        </div>
+        {variant === "ended"
+          ? <div style={{ marginTop: 14 }}><Btn variant="ghost" onClick={onPaid}>כבר שילמתי, להיכנס</Btn></div>
+          : <div onClick={onLater} role="button" style={{ textAlign: "center", fontSize: 15, textDecoration: "underline", marginTop: 6, color: P.ink, cursor: "pointer" }}>אחר כך</div>}
+      </div>
+    </div>
+  );
+}
+
+const contFromGate = (d) => {
+  // v9.08: מי שהמנוי שלה נגמר אחרי סוף התוכנית ראתה את תאריך סוף התוכנית. היום האחרון
+  // שבאמת הייתה לה גישה הוא המאוחר מבין השניים.
+  if (!d || d.reason !== "expired" || !d.cont || !d.cont.end) return null;
+  const u = d.hadSub && d.hadSub.until;
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(u || "")) && u > d.cont.end ? { ...d.cont, end: u } : d.cont;
+};
+function AccessGate({ status, reason, email, setEmail, name, setName, onSubmit, onRetry, msg, notice, attempts = 0, agree, setAgree, backDate = "", contEnded = null }) {
+  // **מסלולי ההמשך, v8.89:** מי שהגישה שלה נגמרה ויש לה מסלול המשך מקבלת את ההצעה
+  // במקום "תקופת השימוש הסתיימה".
+  if (status === "denied" && reason === "expired" && contEnded) return <ContOffer variant="ended" {...contEnded} />;
   // A woman on a freeze is not refused, she is waiting, and the screen has to sound like it.
   if (reason === "frozen") {
     return (
@@ -5934,6 +6127,111 @@ function RefCard({ refInfo, startDate = "" }) {
       </div>
       {n > 0 && <div data-ref-status style={{ fontSize: 14.5, color: C.ink, marginTop: 12, fontWeight: 600 }}>{n === 1 ? "חברה אחת הצטרפה דרכך" : `${n} חברות הצטרפו דרכך`}{refInfo.until ? ` · הגישה שלך הוארכה עד ${dmy(refInfo.until)}` : ""}</div>}
       {refInfo.via && <div style={{ fontSize: 14.5, color: C.ink, marginTop: 10 }}>הצטרפת דרך חברה, ולכן קיבלת חודש גישה נוסף.</div>}
+    </div>
+  );
+}
+
+// ===== "המנוי שלי" בפרופיל, והפסקת המנוי. v8.99 =====
+//
+// רק למי שיש לה מנוי או חבילה פתוחים, לפי `myprime_sub_info` שהשער כותב בכל כניסה. **בלי מחיר.**
+// הפסקה רק במנוי החודשי, דרך `/api/admin?subself`, שבודק שהמכשיר נכנס עם המייל שלה ועובר באותו
+// ביטול של המסך. **אחרי שני ניסיונות שנכשלו: כפתור וואטסאפ אלינו.** כל הנוסחים אושרו על ידי רון.
+const SUB_WA = "972547304177";
+function readSubInfo() {
+  try { const o = JSON.parse(localStorage.getItem("myprime_sub_info") || "null"); return o && o.until ? o : null; } catch (e) { return null; }
+}
+function SubCard({ gateEmail }) {
+  const [info, setInfo] = useState(readSubInfo);
+  const [more, setMore] = useState(false);
+  const [ask, setAsk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [fails, setFails] = useState(0);
+  if (!info || TODAY > info.until) return null;
+  const dmy = (y) => { const p = String(y || "").match(/^(\d{4})-(\d{2})-(\d{2})$/); return p ? `${p[3]}.${p[2]}.${p[1]}` : ""; };
+  const half = info.plan === "half";
+  const until = dmy(info.until);
+  // לפני הביטול, הגישה נשארת עד יום החיוב הבא (v8.98). אם אין, עד הסוף שידוע לנו.
+  const endIfStop = dmy(info.next || info.until);
+  const active = !half && !info.cancelled;
+  // v9.01: חיוב שנכשל מוצג רק מהיום השמיני. רון: "יש דברים שנפתרים בין קארדקום לבין חברת
+  // האשראי תוך שבוע". **בלי תאריך סגירה.** לפני כן השורה נשארת "פעיל".
+  const declined = (() => {
+    if (!active || !/^\d{4}-\d{2}-\d{2}$/.test(String(info.declined || ""))) return false;
+    const d = new Date(info.declined + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + 7);
+    return TODAY >= d.toISOString().slice(0, 10);
+  })();
+  const stop = async () => {
+    if (busy) return;
+    setBusy(true);
+    const n = fails + 1;
+    let device = ""; try { device = localStorage.getItem("myprime_device_id") || ""; } catch (e) {}
+    let ok = false, j = null;
+    try {
+      const r = await fetch("/api/admin?subself", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: gateEmail, device, attempt: n }) });
+      try { j = await r.json(); } catch (e) { j = null; }
+      ok = r.ok && j && j.ok === true;
+    } catch (e) { ok = false; }
+    setBusy(false);
+    if (ok) {
+      const next = { ...info, cancelled: TODAY, until: (j && j.paidUntil) || info.until };
+      try { localStorage.setItem("myprime_sub_info", JSON.stringify(next)); localStorage.setItem("myprime_sub_until", next.until); } catch (e) {}
+      setInfo(next); setAsk(false); setFails(0);
+    } else setFails(n);
+  };
+  const waText = `היי, ניסיתי להפסיק את המנוי החודשי מהאפליקציה והביטול לא הצליח.\nהמייל שלי: ${gateEmail || ""}`;
+  const waDecl = `היי, החיוב החודשי במנוי שלי לא עבר.\nהמייל שלי: ${gateEmail || ""}`;
+  const btn = { flex: 1, borderRadius: 12, padding: 11, fontSize: 15, fontWeight: 600, fontFamily: fontStack, cursor: "pointer" };
+  const nextLine = info.next && info.next >= TODAY ? dmy(info.next) : "";
+  return (
+    <div data-sub-card style={{ background: C.bg, borderRadius: 14, padding: 14, marginBottom: 8 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+        <div style={{ fontSize: 16, fontWeight: 600, color: C.ink }}>{half ? "חבילת חצי שנה" : "המנוי שלי"}</div>
+        {active && <button data-sub-more onClick={() => setMore(true)} style={{ border: "none", background: "transparent", padding: 0, fontFamily: fontStack, fontSize: 14.5, fontWeight: 600, color: C.brandD, cursor: "pointer" }}>לפרטים ›</button>}
+      </div>
+      <div data-sub-line style={{ fontSize: 14.5, color: C.sub, marginTop: 6, lineHeight: 1.55 }}>
+        {half ? `פעילה עד ${until}. החבילה לא מתחדשת מעצמה.`
+          : info.cancelled ? `המנוי בוטל. הגישה לאפליקציה פתוחה עד ${until}.`
+          : declined ? "החיוב החודשי האחרון לא עבר. כדאי לבדוק מול חברת האשראי, ואפשר גם לכתוב לנו ונעזור."
+          : "מנוי חודשי · פעיל"}
+      </div>
+      {declined && (
+        <a data-sub-declwa href={`https://wa.me/${SUB_WA}?text=${encodeURIComponent(waDecl)}`} target="_blank" rel="noopener" style={{ display: "inline-block", marginTop: 10, fontSize: 14.5, fontWeight: 600, color: C.brandD, border: `1px solid ${C.line}`, background: C.panel, borderRadius: 10, padding: "7px 12px", textDecoration: "none" }}>כתיבה אלינו בוואטסאפ</a>
+      )}
+      {more && (
+        <div onClick={() => setMore(false)} style={{ position: "fixed", inset: 0, background: "rgba(58,43,48,0.5)", display: "flex", alignItems: "flex-end", justifyContent: "center", zIndex: 60, fontFamily: fontStack, direction: "rtl" }}>
+          <div data-sub-sheet role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} style={{ background: C.panel, borderRadius: "22px 22px 0 0", padding: "22px 20px calc(26px + env(safe-area-inset-bottom))", width: "100%", maxWidth: 390, boxSizing: "border-box" }}>
+            <div style={{ fontSize: 19, fontWeight: 700, color: C.ink }}>המנוי שלי</div>
+            <div style={{ fontSize: 15.5, color: C.ink, marginTop: 14, lineHeight: 1.7 }}>
+              {declined ? "מנוי חודשי." : "מנוי חודשי, פעיל."}
+              {nextLine && <><br />החיוב הבא: {nextLine}</>}
+              <br />הגישה שלך פתוחה כל עוד המנוי פעיל.
+            </div>
+            <button onClick={() => setMore(false)} style={{ ...btn, flex: "none", width: "100%", marginTop: 18, background: C.brand, color: "#fff", border: "none" }}>סגירה</button>
+            <button data-sub-stop onClick={() => { setMore(false); setAsk(true); }} style={{ display: "block", margin: "14px auto 0", border: "none", background: "transparent", fontFamily: fontStack, fontSize: 14.5, color: C.ink, textDecoration: "underline", cursor: "pointer", padding: 6 }}>הפסקת המנוי</button>
+          </div>
+        </div>
+      )}
+      {ask && (
+        <div onClick={() => { if (!busy) setAsk(false); }} style={{ position: "fixed", inset: 0, background: "rgba(58,43,48,0.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, zIndex: 60, fontFamily: fontStack, direction: "rtl" }}>
+          <div data-sub-dialog role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} style={{ background: C.panel, borderRadius: 20, padding: "22px 20px", maxWidth: 340, width: "100%", textAlign: "center" }}>
+            <div style={{ fontSize: 19, fontWeight: 700, color: C.ink }}>להפסיק את המנוי?</div>
+            {fails === 0 && <div style={{ fontSize: 15.5, color: C.sub, marginTop: 10, lineHeight: 1.6 }}>לא יהיו חיובים נוספים. הגישה לאפליקציה נשארת פתוחה עד {endIfStop}.</div>}
+            {fails === 1 && <div data-sub-err style={{ fontSize: 15.5, color: C.ink, marginTop: 10, lineHeight: 1.6 }}>הביטול לא הצליח, ושום דבר לא בוטל. אפשר לנסות שוב בעוד רגע.</div>}
+            {fails >= 2 && <div data-sub-err style={{ fontSize: 15.5, color: C.ink, marginTop: 10, lineHeight: 1.6 }}>הביטול לא הצליח, ושום דבר לא בוטל.<br />אפשר לשלוח לנו הודעה, ונבטל עבורך.</div>}
+            {fails >= 2 ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 16 }}>
+                <a data-sub-wa href={`https://wa.me/${SUB_WA}?text=${encodeURIComponent(waText)}`} target="_blank" rel="noopener" style={{ ...btn, textAlign: "center", background: C.brand, color: "#fff", textDecoration: "none" }}>שליחת הודעה בוואטסאפ</a>
+                <button onClick={() => setAsk(false)} style={{ ...btn, background: C.panel, color: C.ink, border: `1px solid ${C.line}` }}>סגירה</button>
+              </div>
+            ) : (
+              <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
+                <button data-sub-yes disabled={busy} onClick={stop} style={{ ...btn, background: C.panel, color: C.ink, border: `1px solid ${C.line}`, opacity: busy ? 0.6 : 1 }}>{busy ? "רגע..." : "כן, להפסיק"}</button>
+                <button data-sub-no disabled={busy} onClick={() => setAsk(false)} style={{ ...btn, background: C.panel, color: C.ink, border: `1px solid ${C.line}` }}>לא, להשאיר</button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -6869,6 +7167,8 @@ const FAQ_ITEMS = [
   { q: "אפשר להזין פעילות גופנית בכל יום?", a: "כן, בכל יום ובלי הגבלה. לוחצים על הפלוס במרכז המסך, בוחרים \"פעילות גופנית\", ומזינים את סוג הפעילות ואת משך הזמן. הקלוריות שנשרפו מתווספות לתקציב היומי שלך באותו יום.\n\nתיבת הסימון \"אימון כוח\" ביומן המעקב מופיעה בראשון, שלישי וחמישי, כי אלה ימי אימוני הכוח בתוכנית. אימון נוסף בכל יום אחר נרשם ונספר בדיוק אותו דבר, פשוט אין לו תיבה לסמן." },
   { q: "מה קורה לקלוריות שאני שורפת בפעילות גופנית?", a: "כל פעילות גופנית שתזיני מתווספת לתקציב הקלורי היומי שלך - כלומר מגדילה את הכמות שמותר לך לאכול באותו יום. הליכה לא מוזנת כפעילות כי היא נספרת אוטומטית דרך הצעדים." },
   { q: "אני רצה, והאפליקציה בטלפון סופרת גם את הצעדים של הריצה. זו לא כפילות?", a: "נכון, בלי קיזוז הריצה נספרת פעמיים: פעם בצעדים ופעם בפעילות הגופנית. כדי לקזז, בודקים באפליקציית הצעדים בטלפון את הצעדים לפי שעות, ומורידים מסך הצעדים של היום את הצעדים של שעת הריצה. את המספר שנשאר מזינים באפליקציה, ואת הריצה עצמה רושמים בפעילות הגופנית עם כל הזמן שרצת." },
+  // v9.07, בנוסח של ענת. רון: "שאלה חדשה להוסיף לשם".
+  { q: "איך אני יודעת מתי נכון להעלות דרגת קושי באימונים?", a: "כשאת מסיימת תרגיל באימון כמעט בלי קושי, כלומר היית יכולה בקלות לעשות לפחות עוד 2 חזרות.\n\nאיך נכון להעלות את דרגת הקושי?\nקודם כל, בהגדלת טווח התנועה: אותו משקל, אבל לרדת הרבה יותר נמוך.\nרק אחרי שהגדלת את טווח התנועה, ושוב הגעת למצב שהעומס כבר לא קשה עבורך, אפשר להעלות גם משקלים. אני ממליצה להעלות בקפיצות של 1 עד 2 ק\"ג בבת אחת, ולא יותר.\n\nומה אם זה ממש קשה לך?\nקודם כל, זה סימן מעולה! אין עליית מדרגה בלי שיהיה קשה. במקרה כזה אפשר לווסת את דרגת הקושי בהקטנת טווח התנועה (עם המשקל החדש) ובהקטנת מספר החזרות. עם הזמן תראי שהטווח והקצב גדלים בחזרה.\n\nהאם הגיוני שאצטרך משקלים שונים?\nברור. את עובדת עם קבוצות שרירים שונות, גדולות וקטנות, ולכן מובן שהמשקלים יהיו שונים. אצל נשים יש בשרירי הרגליים והישבן פוטנציאל כוח גדול יותר מאשר בפלג הגוף העליון, ולכן ככל שתתקדמי, הגיוני מאוד שתוכלי לעבוד עם משקלים גבוהים משמעותית בפלג הגוף התחתון.\n\nתהני!", b: ["איך נכון להעלות את דרגת הקושי?", "ומה אם זה ממש קשה לך?", "האם הגיוני שאצטרך משקלים שונים?"] },
   // שש נשים שאלו את זה. מוצגת אך ורק עד שמשימת החלבון נפתחת, כי משם והלאה
   // הטבעת קיימת ביומן והשאלה עונה על עצמה. החלטה של רון.
   { q: "למה אני לא רואה כמה חלבון ופחמימות אכלתי כל יום?", a: "מתחת לכל מאכל שרשמת ביומן מופיע הפירוט שלו: חלבון, שומן ופחמימות. זה נמצא שם מהיום הראשון.\n\nהסיכום היומי של החלבון, השומן והפחמימות יופיע החל משבוע 3, יחד עם התחלת משימת החלבון.\n\nעד אז אנחנו מתמקדות במה שקשור למשימות הקיימות, ומוסיפות את הנתונים הרלוונטיים בהתאם למשימות שנפתחות.", untilMacro: true, b: "הסיכום היומי" },
@@ -6893,6 +7193,24 @@ function withBold(text, phrase) {
   if (i < 0) return text;
   return [text.slice(0, i), <b key="b">{phrase}</b>, text.slice(i + phrase.length)];
 }
+// v9.07: מילים שנמצאו בחיפוש מסומנות בצהוב.
+const FAQ_MARK = { background: "#FCE3A8", color: "inherit", borderRadius: 3, padding: "0 1px" };
+function Marked({ text, hits }) {
+  return markParts(text, hits).map((p, k) => p.m ? <mark key={k} style={FAQ_MARK}>{p.t}</mark> : <React.Fragment key={k}>{p.t}</React.Fragment>);
+}
+// תשובה עם הדגשות: b הוא מחרוזת אחת או רשימה. שורה שהיא כולה הדגשה הופכת לכותרת.
+function FaqAnswer({ a, b, hits }) {
+  const bs = Array.isArray(b) ? b : (b ? [b] : []);
+  if (!hits || !hits.size) {
+    if (bs.length <= 1) return withBold(a, bs[0]);
+    return String(a).split("\n").map((line, k) => <React.Fragment key={k}>{k > 0 && "\n"}{bs.includes(line.trim()) ? <b>{line}</b> : line}</React.Fragment>);
+  }
+  return String(a).split("\n").map((line, k) => {
+    const inner = <Marked text={line} hits={hits} />;
+    const bold = bs.includes(line.trim());
+    return <React.Fragment key={k}>{k > 0 && "\n"}{bold ? <b>{inner}</b> : inner}</React.Fragment>;
+  });
+}
 function FaqModal({ onClose, onStartTour, startDate, onReset, onLogout, hasFutureEntries, onClearFuture, backupOn }) {
   const [open, setOpen] = useState(-1);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -6901,26 +7219,41 @@ function FaqModal({ onClose, onStartTour, startDate, onReset, onLogout, hasFutur
   // שאלה שמסומנת untilMacro יורדת מהרשימה ברגע שמשימת החלבון נפתחה.
   const macroOpen = unlockedOn(startDate, TODAY, MACRO_UNLOCK);
   const items = FAQ_ITEMS.filter((f) => !f.untilMacro || !macroOpen);
-  const Item = ({ q, a, guide, b, i }) => (
-    <div onClick={() => setOpen(open === i ? -1 : i)} style={{ border: `1px solid ${C.line}`, borderRadius: 12, padding: "12px 13px", marginBottom: 8, cursor: "pointer" }}>
+  // v9.07: חיפוש בשאלות ובתשובות, כולל "מסכים באפליקציה".
+  const [query, setQuery] = useState("");
+  const all = [...items.map((f, i) => ({ ...f, i })), ...topics.map((t, j) => ({ q: t.title, a: t.text, i: 100 + j }))];
+  const found = searchFaq(all, query);
+  const Item = ({ q, a, guide, b, i, qh, ah }) => (
+    <div data-faq-item onClick={() => setOpen(open === i ? -1 : i)} style={{ border: `1px solid ${C.line}`, borderRadius: 12, padding: "12px 13px", marginBottom: 8, cursor: "pointer" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-        <span style={{ fontSize: 15.5, fontWeight: 600, color: C.ink }}>{q}</span>
+        <span style={{ fontSize: 15.5, fontWeight: 600, color: C.ink }}>{qh ? <Marked text={q} hits={qh} /> : q}</span>
         <ChevronDown size={18} color={C.sub} style={{ flexShrink: 0, transform: open === i ? "rotate(180deg)" : "none", transition: "transform .2s" }} />
       </div>
-      {open === i && <div style={{ fontSize: 14.5, color: C.sub, lineHeight: 1.6, marginTop: 8, whiteSpace: "pre-line" }} onClick={(e) => e.stopPropagation()}>{withBold(a, b)}{guide && <StepGuideLink style={{ marginTop: 10 }} />}</div>}
+      {open !== i && ah && (!qh || !qh.size) && ah.size > 0 && <div data-faq-snip style={{ fontSize: 13, color: C.sub, lineHeight: 1.5, marginTop: 6 }}><Marked text={faqSnippet(a, ah)} hits={ah} /></div>}
+      {open === i && <div style={{ fontSize: 14.5, color: C.sub, lineHeight: 1.6, marginTop: 8, whiteSpace: "pre-line" }} onClick={(e) => e.stopPropagation()}><FaqAnswer a={a} b={b} hits={ah} />{guide && <StepGuideLink style={{ marginTop: 10 }} />}</div>}
     </div>
   );
+  const WA_HELP = "https://wa.me/972547304177";
+  const waLink = <a href={WA_HELP} target="_blank" rel="noopener noreferrer" style={{ color: C.brandD, fontWeight: 600 }}>בוואטסאפ</a>;
   return (
     <SheetShell title="שאלות ותשובות" onClose={onClose}>
       <div style={{ maxHeight: "62vh", overflowY: "auto", margin: "0 -4px", padding: "0 4px" }}>
         <div style={{ fontSize: 14, color: C.sub, marginBottom: 10, lineHeight: 1.6 }}>כל מה שכדאי לדעת על השימוש באפליקציה, במקום אחד. הקישי על שאלה כדי לפתוח.</div>
-        <div style={{ background: C.infoBg, borderRadius: 12, padding: "11px 13px", marginBottom: 12, fontSize: 13.5, color: C.ink, lineHeight: 1.55 }}>יש לך שאלה נוספת שלא מופיעה כאן? אפשר לשלוח אותה בקבוצה ולקבל מענה.</div>
+        <div data-faq-more style={{ background: C.infoBg, borderRadius: 12, padding: "11px 13px", marginBottom: 12, fontSize: 13.5, color: C.ink, lineHeight: 1.55 }}>יש לך שאלה נוספת שלא מופיעה כאן? אפשר לכתוב לנו בבועת ההערות או {waLink} ולקבל מענה.</div>
+        <div style={{ position: "relative", marginBottom: 12 }}>
+          <Search size={18} color={C.ink} style={{ position: "absolute", insetInlineStart: 12, top: "50%", transform: "translateY(-50%)", pointerEvents: "none" }} />
+          <input data-faq-search type="text" inputMode="search" enterKeyHint="search" autoComplete="off" value={query} onChange={(e) => { setQuery(e.target.value); setOpen(-1); }} placeholder="חיפוש שאלה או נושא" style={{ width: "100%", boxSizing: "border-box", border: `1.5px solid ${C.line}`, borderRadius: 12, padding: "12px 40px 12px 40px", fontSize: 16, fontFamily: fontStack, color: C.ink, background: "#fff", outline: "none" }} />
+          {query && <button aria-label="ניקוי" onClick={() => { setQuery(""); setOpen(-1); }} style={{ position: "absolute", insetInlineEnd: 8, top: "50%", transform: "translateY(-50%)", border: "none", background: C.line, borderRadius: "50%", width: 26, height: 26, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", padding: 0 }}><X size={14} color={C.ink} /></button>}
+        </div>
+        {found ? (found.length ? found.map((r) => { const f = all[r.index]; return <Item key={`s${f.i}`} q={f.q} a={f.a} guide={f.guide} b={f.b} i={f.i} qh={r.qHits} ah={r.aHits} />; })
+          : <div data-faq-empty style={{ background: C.brandBg, borderRadius: 12, padding: 14, fontSize: 14.5, lineHeight: 1.6, textAlign: "center", color: C.brandD }}>לא נמצאה שאלה מתאימה. אפשר לכתוב לנו בבועת ההערות או {waLink}.</div>) : <>
         {onStartTour
           ? <button onClick={onStartTour} style={{ width: "100%", boxSizing: "border-box", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, border: "none", borderRadius: 12, padding: "13px", marginBottom: 14, background: C.brand, color: "#fff", fontSize: 15.5, fontWeight: 700, fontFamily: fontStack, cursor: "pointer" }}><Sparkles size={17} /> סיור באפליקציה <span style={{ fontWeight: 400, fontSize: 13, opacity: 0.9 }}>(מעבר לשבוע ראשון, יום שלישי)</span></button>
           : <div style={{ background: C.brandBg, borderRadius: 12, padding: "12px 13px", marginBottom: 14, fontSize: 14, color: C.brandD, lineHeight: 1.6, textAlign: "center" }}>הסיור המודרך באפליקציה ייפתח כשהתוכנית שלך מתחילה 💜</div>}
         {items.map((f, i) => <Item key={`f${i}`} q={f.q} a={f.a} guide={f.guide} b={f.b} i={i} />)}
         <div style={{ fontSize: 15, fontWeight: 700, color: C.ink, margin: "16px 0 8px" }}>מסכים באפליקציה</div>
         {topics.map((t, j) => <Item key={`t${j}`} q={t.title} a={t.text} i={100 + j} />)}
+        </>}
         {hasFutureEntries && (
           <div style={{ borderTop: `1px solid ${C.line}`, paddingTop: 14, marginTop: 18 }}>
             <Btn variant="ghost" onClick={() => onClearFuture && onClearFuture()} style={{ color: C.sub }}>ניקוי נתונים בתאריכים עתידיים</Btn>
@@ -7454,6 +7787,12 @@ export default function App() {
   const [gateStartDate, setGateStartDate] = useState(() => { try { return localStorage.getItem("myprime_start_date") || ""; } catch (e) { return ""; } });
   // חברה מביאה חברה: הקוד, כמה חברות, כמה חודשים. מהשער, ונכתב מחדש בכל כניסה. v8.39.
   const [refInfo, setRefInfo] = useState(() => { try { return JSON.parse(localStorage.getItem("myprime_ref") || "null"); } catch (e) { return null; } });
+  // מסלולי ההמשך, v8.89. `cont` מהשער: { track, end }, ונכתב מחדש בכל כניסה.
+  const [cont, setCont] = useState(() => { try { return JSON.parse(localStorage.getItem("myprime_cont") || "null"); } catch (e) { return null; } });
+  const [gateCont, setGateCont] = useState(null);
+  // נפרד מ-sheet בכוונה: המסך הזה אינו עוד חלון של המסך הראשי.
+  const [contOpen, setContOpen] = useState(false);
+  const contShownRef = useRef("");
   const [freeze, setFreeze] = useState(() => { try { return JSON.parse(localStorage.getItem("myprime_freeze") || "null"); } catch (e) { return null; } });
   const [gateBack, setGateBack] = useState("");
   const gatePhone = (() => { try { return localStorage.getItem("myprime_phone") || ""; } catch (e) { return ""; } })();
@@ -7569,7 +7908,14 @@ export default function App() {
         // בלי שום צעד ידני.
         setProduct(d.product === "glow" ? "glow" : "360");
         try { localStorage.setItem("myprime_product", d.product === "glow" ? "glow" : "360"); } catch (e) {}
+        // המנוי החודשי, עד מתי. **נכתב מחדש בכל כניסה ונמחק כשאין**, ולכן מנוי שהסתיים
+        // סוגר את הצילום אחרי יום 70 בכניסה הבאה. v8.10.
         try {
+          if (d.sub && d.sub.until) localStorage.setItem("myprime_sub_until", String(d.sub.until));
+          else localStorage.removeItem("myprime_sub_until");
+          // v8.99: השורה "המנוי שלי" בפרופיל. נכתב מחדש בכל כניסה ונמחק כשאין.
+          if (d.sub && d.sub.until) localStorage.setItem("myprime_sub_info", JSON.stringify({ until: String(d.sub.until), plan: d.sub.plan === "half" ? "half" : "monthly", next: String(d.sub.next || ""), cancelled: String(d.sub.cancelled || ""), declined: String(d.sub.declined || "") }));
+          else localStorage.removeItem("myprime_sub_info");
         } catch (e) {}
         // סוף הגישה, שעד אליו צילום הארוחה פתוח. נכתב מחדש בכל כניסה ונמחק כשאין. v8.47.
         try {
@@ -7592,6 +7938,12 @@ export default function App() {
           else localStorage.removeItem("myprime_ref");
         } catch (e) {}
         setRefInfo(d.ref && d.ref.code ? d.ref : null);
+        try {
+          if (d.cont && d.cont.end) localStorage.setItem("myprime_cont", JSON.stringify(d.cont));
+          else localStorage.removeItem("myprime_cont");
+        } catch (e) {}
+        setCont(d.cont && d.cont.end ? d.cont : null);
+        setGateCont(null);
         setGateReason(""); setGate("ok");
       } else {
         const rsn = d.reason || "not_registered";
@@ -7604,6 +7956,7 @@ export default function App() {
         }
         if (rsn === "not_registered") setGateAttempts((n) => n + 1);
         setGateBack(rsn === "frozen" ? (d.back || "") : "");
+        setGateCont(contFromGate({ ...d, reason: rsn }));
         setGateReason(rsn); setGate("denied");
       }
     } catch (e) { setGateMsg("תקלת תקשורת. נסי שוב."); setGate("form"); }
@@ -7641,6 +7994,7 @@ export default function App() {
         // הבאה, כשהתקלה עברה, היא נבדקת שוב כרגיל.
         if (d && d.allowed === false && !d.degraded && ACCESS_RECHECK_BLOCK.includes(d.reason)) {
           setGateBack(d.reason === "frozen" ? (d.back || "") : "");
+          setGateCont(contFromGate(d));
           setGateReason(d.reason); setGate("denied");
         }
       } catch (e) { /* תקלה לעולם אינה מוציאה אותה */ }
@@ -7713,6 +8067,15 @@ export default function App() {
   const introLock = programWeekFor(profile.startDate, TODAY) === 1 && programDayNumber(profile.startDate, TODAY) <= 2;
   // Signed up, but her programme starts on a later date - everything unlocks at midnight on day 1.
   const preStart = programDayNumber(profile.startDate, TODAY) < 1;
+  // ── מסלולי ההמשך, v8.89 ──
+  // מנוי פעיל: היא כבר ממשיכה, ואין לה מה לראות כאן.
+  const contSubOn = (() => { try { const u = localStorage.getItem("myprime_sub_until") || ""; return !!u && today <= u; } catch (e) { return false; } })();
+  const contLeft = cont && cont.end && !contSubOn && !preStart ? contDaysLeft(cont.end, today) : null;
+  const contCardOn = contLeft !== null && contLeft >= 0 && contLeft <= CONT_CARD_DAYS;
+  const contPay = { email: gateEmail, phone: gatePhone, first: (profile.name || gateName || "").trim().split(/\s+/)[0] || "" };
+  // v9.08: מחושב רק כשאחד משני המסכים מוצג, ולא בכל ציור של האפליקציה.
+  const contStatsNow = (contOpen || gateCont) ? contStats(checkins, log, profile.startDate, today, stepsByDate) : [];
+  const contEnded = gateCont ? { name: profile.name || gateName, end: gateCont.end, stats: contStatsNow, pay: contPay, onPaid: () => checkAccess(gateEmail, gateName) } : null;
   const tourView = sheet === "caloriemenu" ? "caloriemenu" : sheet === "steps" ? "steps" : (modal && modal.kind && modal.kind !== "recipe") ? "addfood" : "day";
   const markTourSeen = () => setProfile((p) => (p.tipsSeen || []).includes("appTour") ? p : { ...p, tipsSeen: [...(p.tipsSeen || []), "appTour"] });
   const startTour = () => { markTourSeen(); setTour({ steps: buildTour(null, profile.hideRewards), i: 0 }); };
@@ -7763,6 +8126,20 @@ export default function App() {
   }, [gate, onboarded, showIntro, tab, tour, profile.tipsSeen, profile.startDate]);
   // ===== Daily 19:00 reminder (web push) =====
   const [notifyPrompt, setNotifyPrompt] = useState(false);
+  // המסך המלא פעם אחת, מ-7 ימים לפני הסוף. בהשקה, מי שכבר בחלון מקבלת אותו בכניסה
+  // הראשונה. רק כשאין שום חלון אחר פתוח, כדי שלא ייערמו זה על זה.
+  useEffect(() => {
+    if (gate !== "ok" || !onboarded || contLeft === null || contLeft < 0 || contLeft > CONT_SCREEN_DAYS) return;
+    if (contOpen || sheet || modal || tour || showIntro || notifyPrompt || favPrompt || replyPop || lockMsg) return;
+    // v9.08: גם בזיכרון, כי במכשיר שהאחסון בו חסום הסימון לא נשמר, והמסך היה קופץ שוב
+    // בכל פעם שהיא סוגרת אותו.
+    if (contShownRef.current === cont.end) return;
+    let seen = ""; try { seen = localStorage.getItem(CONT_SEEN_KEY) || ""; } catch (e) {}
+    if (seen === cont.end) return;
+    contShownRef.current = cont.end;
+    try { localStorage.setItem(CONT_SEEN_KEY, cont.end); } catch (e) {}
+    setContOpen(true);
+  }, [gate, onboarded, contLeft, contOpen, sheet, modal, tour, showIntro, notifyPrompt, favPrompt, replyPop, lockMsg]);
   useEffect(() => {
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   }, []);
@@ -7784,7 +8161,7 @@ export default function App() {
   // המצב של החלוניות נקרא דרך ref, כי המאזין נרשם פעם אחת ואינו רואה ערכים
   // חדשים. אותו דפוס בדיוק של modalRef ו-tabRef שמעליו.
   const popupRef = useRef({});
-  popupRef.current = { lockMsg, futureConfirm, futureData, favPrompt, notifyPrompt, replyPop, tour };
+  popupRef.current = { lockMsg, futureConfirm, futureData, favPrompt, notifyPrompt, replyPop, tour, contOpen };
   const dismissNotifyRef = useRef(null); dismissNotifyRef.current = dismissNotify;
   const tourBackRef = useRef(null); tourBackRef.current = tourBack;
   const tourEndRef = useRef(null); tourEndRef.current = tourEnd;
@@ -7795,7 +8172,7 @@ export default function App() {
   // מזון, קופצת השאלה "לשמור למועדפים?", **ולחיצה אחת על חזרה לא עושה כלום
   // והשנייה סוגרת את האפליקציה, כשהחלונית עדיין על המסך.** הסיבה: החלוניות
   // האלה חיות ברמת האפליקציה ולא היו ברשימה כאן, ולכן לא היה מה לסגור.
-  const popupOpen = !!(lockMsg || futureConfirm || futureData || favPrompt || notifyPrompt || replyPop || tour);
+  const popupOpen = !!(lockMsg || futureConfirm || futureData || favPrompt || notifyPrompt || replyPop || tour || contOpen);
   useEffect(() => {
     const layered = popupOpen || !!(modal || sheet || recipeSel || tab !== "day");
     if (layered && !sentinelRef.current) {
@@ -7814,6 +8191,8 @@ export default function App() {
       // מה שכפתור הביטול שלה עושה, ולעולם לא את כפתור האישור: חזרה אינה
       // "תודה, הבנתי" ואינה "כן, שמרי".
       const P = popupRef.current;
+      // v9.08: מסך מסלולי ההמשך מעל הכל. חזרה סוגרת אותו, כמו ה-✕ שלו.
+      if (P.contOpen) { setContOpen(false); pushSentinel(); return; }
       if (P.lockMsg) { setLockMsg(null); pushSentinel(); return; }
       if (P.futureConfirm) { setFutureConfirm(false); pushSentinel(); return; }
       if (P.futureData) { setFutureData(false); pushSentinel(); return; }
@@ -8425,6 +8804,12 @@ export default function App() {
         button{font-family:'Rubik',sans-serif}
         @keyframes spin{to{transform:rotate(360deg)}}
         .spin{animation:spin 1s linear infinite}
+        @keyframes contWig{0%,80%,100%{transform:rotate(0)}85%{transform:rotate(-14deg)}90%{transform:rotate(12deg)}95%{transform:rotate(-8deg)}}
+        .cont-wiggle{display:inline-block;animation:contWig 2.6s ease-in-out infinite}
+        @keyframes contShine{0%{transform:translateX(-120%)}60%,100%{transform:translateX(220%)}}
+        .cont-shine{position:absolute;top:0;bottom:0;left:0;width:40%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.45),transparent);animation:contShine 3s ease-in-out infinite;pointer-events:none}
+        @keyframes contPulse{0%,100%{box-shadow:0 0 0 0 rgba(179,79,200,.45)}50%{box-shadow:0 0 0 7px rgba(179,79,200,0)}}
+        .cont-pulse{animation:contPulse 2s ease-in-out infinite}
         @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(212,93,121,0.5)}50%{box-shadow:0 0 0 8px rgba(212,93,121,0)}}
         .spin-pulse{animation:pulse 1.2s ease-in-out infinite}
         @keyframes flameFlicker{0%,100%{transform:rotate(-6deg) scale(1)}50%{transform:rotate(6deg) scale(1.18)}}
@@ -8471,7 +8856,7 @@ export default function App() {
         {showInstallGate ? (
           <InstallGate onSkip={skipInstall} />
         ) : gate !== "ok" ? (
-          <AccessGate status={gate} backDate={gateBack} reason={gateReason} email={gateEmail} setEmail={setGateEmail} name={gateName} setName={setGateName} onSubmit={submitGate} onRetry={retryGate} msg={gateMsg} notice={gateNotice} attempts={gateAttempts} agree={gateAgree} setAgree={setGateAgree} />
+          <AccessGate status={gate} backDate={gateBack} reason={gateReason} email={gateEmail} setEmail={setGateEmail} name={gateName} setName={setGateName} onSubmit={submitGate} onRetry={retryGate} msg={gateMsg} notice={gateNotice} attempts={gateAttempts} agree={gateAgree} setAgree={setGateAgree} contEnded={contEnded} />
         ) : product === "glow" ? (
           /* קונת קורס האיפור לבדה, בלי 360. מסך אחד, בלי יומן, בלי מדדים, בלי
              משימות, בלי התראות ובלי מסכי הרשמה, כי אין לה מה למלא. הסרגל התחתון
@@ -8505,7 +8890,7 @@ export default function App() {
         ) : (
           <>
             <div className={profile.textSize === "large" ? "txt-large" : ""} style={{ flex: 1, overflowY: "auto" }}>
-              {tab === "day" && preStart ? <PreStartScreen name={profile.name || gateName} startDate={profile.startDate} refInfo={refInfo} glow={glow} glowSoon={glowSoon} glowSoonSolo={glowSoonSolo} onOpenGlow={() => { setGlowDirect(true); setSheet("content"); }} /> : tab === "day" && <DayScreen date={selectedDate} setDate={setSelectedDate} today={today} log={log} targets={targets} dailyTarget={dailyTarget} profile={profile} weightNow={curWeight} activityLog={activityLog} waterByDate={waterByDate} setWaterForDate={setWaterForDate} onWater={() => setSheet("water")} stepsByDate={stepsByDate} onEditSteps={() => { setSheet("steps"); tourEvent("opensteps"); }} editEntry={editEntry} deleteEntry={deleteEntry} onRecommend={() => { usageBump("recommend"); setSheet("recommend"); }} onAddCalorie={() => { setSheet("caloriemenu"); tourEvent("addcalorie"); }} checkins={checkins} onOpenCheckin={() => setSheet("checkin")} onOpenCollection={() => { usageBump("cabinet"); setSheet("collection"); }} onOpenSummary={() => { usageBump("summary"); setSheet("weeklySummary"); }} stepAction={stepAction} onStepSetup={() => setSheet("stepSetup")} onStartTour={startTour} onStepsHelp={startStepsHelp} onOpenContent={() => setSheet("content")} onOpenOnboard={() => setSheet("onboard")} catchupDue={profile.catchup === "due"} onOpenCatchup={() => setSheet("catchup")} tipsSeen={profile.tipsSeen} onTipsSeen={(keys) => setProfile({ ...profile, tipsSeen: [...(profile.tipsSeen || []), ...keys] })} introLock={introLock} glow={glow && !glowFull} freeze={freeze} overlayOpen={!!(sheet || modal || showIntro)} />}
+              {tab === "day" && preStart ? <PreStartScreen name={profile.name || gateName} startDate={profile.startDate} refInfo={refInfo} glow={glow} glowSoon={glowSoon} glowSoonSolo={glowSoonSolo} onOpenGlow={() => { setGlowDirect(true); setSheet("content"); }} /> : tab === "day" && <DayScreen date={selectedDate} setDate={setSelectedDate} today={today} log={log} targets={targets} dailyTarget={dailyTarget} profile={profile} weightNow={curWeight} activityLog={activityLog} waterByDate={waterByDate} setWaterForDate={setWaterForDate} onWater={() => setSheet("water")} stepsByDate={stepsByDate} onEditSteps={() => { setSheet("steps"); tourEvent("opensteps"); }} editEntry={editEntry} deleteEntry={deleteEntry} onRecommend={() => { usageBump("recommend"); setSheet("recommend"); }} onAddCalorie={() => { setSheet("caloriemenu"); tourEvent("addcalorie"); }} checkins={checkins} onOpenCheckin={() => setSheet("checkin")} onOpenCollection={() => { usageBump("cabinet"); setSheet("collection"); }} onOpenSummary={() => { usageBump("summary"); setSheet("weeklySummary"); }} stepAction={stepAction} onStepSetup={() => setSheet("stepSetup")} onStartTour={startTour} onStepsHelp={startStepsHelp} onOpenContent={() => setSheet("content")} onOpenOnboard={() => setSheet("onboard")} catchupDue={profile.catchup === "due"} onOpenCatchup={() => setSheet("catchup")} tipsSeen={profile.tipsSeen} onTipsSeen={(keys) => setProfile({ ...profile, tipsSeen: [...(profile.tipsSeen || []), ...keys] })} introLock={introLock} glow={glow && !glowFull} freeze={freeze} overlayOpen={!!(sheet || modal || showIntro)} contLeft={contCardOn ? contLeft : null} onOpenCont={() => { try { if (cont && cont.end) localStorage.setItem(CONT_SEEN_KEY, cont.end); } catch (e) {} setContOpen(true); }} />}
               {tab === "report" && <ReportScreen weights={weights} addWeight={reportAddWeight} log={log} targets={targets} onMaintain={lossStopped || profile.weeklyRateG === 0} programWeek={programWeek} stepsByDate={stepsByDate} activityLog={activityLog} weightKg={curWeight} startDate={profile.startDate} stepGoalStored={profile.stepGoal} stepsOpen={stepsOpenToday} today={today} onEditSteps={() => setSheet("steps")} />}
               {tab === "recipes" && <RecipesScreen addRecipe={addRecipe} sweetsOpen={sweetsOpen} selected={recipeSel} setSelected={setRecipeSel} />}
               {tab === "profile" && <ProfileScreen profile={profile} setProfile={setProfile} targets={targets} curWeight={curWeight} latestIsBase={latestIsBase} onResumeLoss={resumeLoss} onLossAck={ackLossStop} onBaseWeight={setBaseWeight} userName={profile.name || gateName} stepsByDate={stepsByDate} programWeek={programWeek} onOpenFaq={() => setSheet("faq")} onOpenBackup={() => setSheet("backup")} onOpenInstall={() => setSheet("install")} maxStart={DEV ? null : gateStartDate} gateEmail={gateEmail} refInfo={refInfo} />}
@@ -8572,6 +8957,7 @@ export default function App() {
             {sheet === "collection" && <CollectionModal checkins={checkins} startDate={profile.startDate} today={today} viewDate={selectedDate} keepShabbat={profile.keepShabbat} stepsByDate={stepsByDate} waterByDate={waterByDate} log={log} targets={targets} cupMl={profile.cupMl} activityLog={activityLog} onClose={() => setSheet(null)} />}
             {sheet === "content" && CONTENT_ENABLED && <ContentModule week={programWeekFor(profile.startDate, selectedDate)} dow={dowOf(selectedDate)} todayWeek={programWeekFor(profile.startDate, TODAY)} todayDow={dowOf(TODAY)} glow={glow} glowFull={glowFull} C={C} font={fontStack} backRef={contentBackRef} startGlow={glowDirect} onGlowStart={() => setGlowSeen(true)} onClose={() => { setSheet(null); setGlowDirect(false); }} />}
             {sheet === "onboard" && <OnboardingModal onClose={() => setSheet(null)} />}
+            {contOpen && cont && cont.end && <ContOffer variant={contStatsNow.length >= 3 ? "win" : "alt"} name={profile.name || gateName} end={cont.end} stats={contStatsNow} pay={contPay} onClose={() => setContOpen(false)} onLater={() => setContOpen(false)} />}
             {sheet === "catchup" && <CatchupModal progDay={programDayNumber(profile.startDate, TODAY)} onClose={() => { setSheet(null); setProfile((p) => ({ ...p, catchup: "done" })); }} />}
 
             {tour && tour.steps[tour.i] && tour.steps[tour.i].view === tourView && <TutorialOverlay steps={tour.steps} idx={tour.i} onNext={tourAdvance} onChoice={tourChoice} onEnd={tourEnd} onBack={tourBack} />}

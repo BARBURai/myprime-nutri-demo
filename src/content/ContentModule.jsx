@@ -956,6 +956,29 @@ export function ContentModule({ week, dow, todayWeek, todayDow, C, font, onClose
 // Progress as plain numbers, for the office screen. Per programme day: how many lessons she
 // finished out of how many exist. Plus video completions and repeat views. Nothing here says
 // what she ate, what she weighs, or what she wrote.
+// מסלולי ההמשך, v8.90: כמה אימוני כוח שונים היא הפעילה, לפי סרטוני האימון שסומנו
+// כנצפו, בלי קשר למה שסימנה ביומן המעקב. החלטת רון. v8.91: גם אימוני המוביליטי נספרים,
+// רון: "בטח שאימוני מוביליטי נספרים".
+const STRENGTH_TITLE = /^אימון (מוביליטי )?(מס' )?\d+$/;
+export function strengthWorkoutsDone() {
+  const done = loadStore(DONE_KEY);
+  let n = 0;
+  CONTENT_DAYS.forEach((d) => (d.lessons || []).forEach((l, i) => {
+    if (l.videoId && STRENGTH_TITLE.test((l.title || "").trim()) && done[lessonKey(d.week, d.day, i)]) n++;
+  }));
+  return n;
+}
+
+// מסלולי ההמשך, v8.93: כמה סרטונים בתוכנית היא סיימה, להישג החלופי "שיעורים".
+export function videoLessonsDone() {
+  const done = loadStore(DONE_KEY);
+  let n = 0;
+  CONTENT_DAYS.forEach((d) => (d.lessons || []).forEach((l, i) => {
+    if (l.videoId && done[lessonKey(d.week, d.day, i)]) n++;
+  }));
+  return n;
+}
+
 export function usageSummary() {
   const done = loadStore(DONE_KEY);
   const views = loadStore(VIEWS_KEY);

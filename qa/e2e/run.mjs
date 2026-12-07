@@ -179,6 +179,242 @@ const record = (device, name, ok, detail, skip) => {
 
 const CHECKS = [
   {
+    // v9.03: אחרי שבוע 10, "אחרי 10 השבועות" לסמארט ולמנויות, ו"שלב הליווי הסתיים" ל-360 בלי מנוי.
+    name: "אחרי שבוע 10: הנוסח לפי המסלול והמנוי",
+    async run(browser, device) {
+      const bad = [];
+      const end = new Date(Date.parse(TODAY + "T00:00:00Z") + 60 * 86400000).toISOString().slice(0, 10);
+      const cases = [
+        ["360 בלי מנוי", { cont: { track: "360", end } }, "שלב הליווי הסתיים"],
+        ["סמארט", { cont: { track: "smart", end } }, "אחרי 10 השבועות"],
+        ["360 עם מנוי", { cont: null, sub: { until: end, plan: "monthly", next: end, cancelled: "" } }, "אחרי 10 השבועות"],
+      ];
+      for (const [label, extra, want] of cases) {
+        const { context, page } = await openApp(browser, device, { day: 80, accessExtra: extra });
+        await page.waitForTimeout(800);
+        const body = await page.locator("body").innerText().catch(() => "");
+        const other = want === "אחרי 10 השבועות" ? "שלב הליווי הסתיים" : "אחרי 10 השבועות";
+        if (!body.includes(want) || body.includes(other)) bad.push(`${label}: חסר "${want}" או מופיע "${other}"`);
+        await context.close();
+      }
+      return { ok: !bad.length, detail: bad.length ? bad.join(" · ") : "360 ישן · סמארט ומנויה חדש" };
+    },
+  },
+  {
+    // v8.99: "המנוי שלי" בפרופיל, וההפסקה מהאפליקציה. שני הצדדים: בלי מנוי אין שורה, חבילה בלי
+    // כפתור, הפסקה שהצליחה, ושני כישלונות שמביאים את כפתור הוואטסאפ.
+    name: "המנוי שלי בפרופיל: שורה, פרטים, הפסקה, שני כישלונות וחיוב שנכשל",
+    async run(browser, device) {
+      const bad = [];
+      const endIn = (n) => new Date(Date.parse(TODAY + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
+      const dmy = (y) => y.slice(8, 10) + "." + y.slice(5, 7) + "." + y.slice(0, 4);
+      const toProfile = async (page) => { await page.locator("text=פרופיל").last().click(); await page.waitForTimeout(700); };
+      // בלי מנוי: אין שורה.
+      { const { context, page } = await openApp(browser, device); await toProfile(page);
+        if (await page.locator("[data-sub-card]").count()) bad.push("בלי מנוי יש שורה");
+        await context.close(); }
+      // חבילה: שורה בלי כפתור.
+      { const { context, page } = await openApp(browser, device, { accessExtra: { sub: { until: endIn(100), plan: "half", next: "", cancelled: "" } } }); await toProfile(page);
+        const t = await page.locator("[data-sub-card]").innerText().catch(() => "");
+        if (!t.includes("חבילת חצי שנה") || !t.includes(`פעילה עד ${dmy(endIn(100))}. החבילה לא מתחדשת מעצמה.`) || (await page.locator("[data-sub-stop], [data-sub-more]").count())) bad.push("חבילה: " + t);
+        await context.close(); }
+      // מנוי חודשי: הפסקה שהצליחה.
+      { const { context, page, errors } = await openApp(browser, device, { accessExtra: { sub: { until: endIn(40), plan: "monthly", next: endIn(25), cancelled: "" } } });
+        const sent = [];
+        await page.route("**/api/admin?subself", (rt) => { sent.push(rt.request().postData() || ""); return rt.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, paidUntil: endIn(25), cancelledAt: TODAY }) }); });
+        await toProfile(page);
+        const t = await page.locator("[data-sub-line]").innerText().catch(() => "");
+        if (t !== "מנוי חודשי · פעיל") bad.push("שורה: " + t);
+        // v9.01: אין כפתור בשורה. "לפרטים" פותח חלון, ומשם קישור קטן להפסקה.
+        if (await page.locator("[data-sub-stop]").count()) bad.push("כפתור הפסקה גלוי בלי לפתוח פרטים");
+        await page.locator("[data-sub-more]").click(); await page.waitForTimeout(300);
+        // v9.02: במחשב החלון ברוחב האפליקציה ולא ברוחב כל הדפדפן.
+        { const sb = await page.locator("[data-sub-sheet]").boundingBox(), fb = await page.locator(".phone-frame").boundingBox();
+          if (!sb || !fb || sb.width > fb.width + 1 || Math.abs((sb.x + sb.width / 2) - (fb.x + fb.width / 2)) > 2) bad.push(`חלון הפרטים ברוחב ${sb && Math.round(sb.width)} ולא ${fb && Math.round(fb.width)}`); }
+        if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/sub-sheet-${device.name.length}.png` });
+        const st = await page.locator("[data-sub-sheet]").innerText().catch(() => "");
+        if (!st.includes("מנוי חודשי, פעיל.") || !st.includes(`החיוב הבא: ${dmy(endIn(25))}`) || !st.includes("הגישה שלך פתוחה כל עוד המנוי פעיל.") || !st.includes("סגירה")) bad.push("פרטים: " + st);
+        await page.locator("[data-sub-stop]").click(); await page.waitForTimeout(300);
+        if (await page.locator("[data-sub-sheet]").count()) bad.push("חלון הפרטים לא נסגר");
+        const dt = await page.locator("[data-sub-dialog]").innerText().catch(() => "");
+        if (!dt.includes("להפסיק את המנוי?") || !dt.includes(`לא יהיו חיובים נוספים. הגישה לאפליקציה נשארת פתוחה עד ${dmy(endIn(25))}.`)) bad.push("חלונית: " + dt);
+        const [y, n] = [await page.locator("[data-sub-yes]").boundingBox(), await page.locator("[data-sub-no]").boundingBox()];
+        if (!y || !n || Math.abs(y.width - n.width) > 1 || Math.abs(y.height - n.height) > 1) bad.push("הכפתורים אינם באותו גודל");
+        // "לא, להשאיר" אינו שולח כלום.
+        await page.locator("[data-sub-no]").click(); await page.waitForTimeout(300);
+        if (sent.length || (await page.locator("[data-sub-dialog]").count())) bad.push("לא, להשאיר שלח או לא סגר");
+        await page.locator("[data-sub-more]").click(); await page.waitForTimeout(300);
+        await page.locator("[data-sub-stop]").click(); await page.waitForTimeout(300);
+        await page.locator("[data-sub-yes]").click(); await page.waitForTimeout(600);
+        const body = sent[0] ? JSON.parse(sent[0]) : {};
+        if (sent.length !== 1 || body.email !== "qa@myprime.co.il" || !body.device || body.attempt !== 1) bad.push("הבקשה: " + sent[0]);
+        const t2 = await page.locator("[data-sub-line]").innerText().catch(() => "");
+        if (t2 !== `המנוי בוטל. הגישה לאפליקציה פתוחה עד ${dmy(endIn(25))}.` || (await page.locator("[data-sub-stop], [data-sub-more]").count())) bad.push("אחרי הביטול: " + t2);
+        if (errors.length) bad.push("שגיאה: " + errors[0]);
+        await context.close(); }
+      // שני כישלונות: הודעה, ואז כפתור וואטסאפ עם המייל שלה.
+      { const { context, page } = await openApp(browser, device, { accessExtra: { sub: { until: endIn(40), plan: "monthly", next: endIn(25), cancelled: "" } } });
+        await page.route("**/api/admin?subself", (rt) => rt.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ ok: false, error: "pay_failed" }) }));
+        await toProfile(page);
+        await page.locator("[data-sub-more]").click(); await page.waitForTimeout(300);
+        await page.locator("[data-sub-stop]").click(); await page.waitForTimeout(300);
+        await page.locator("[data-sub-yes]").click(); await page.waitForTimeout(600);
+        const e1 = await page.locator("[data-sub-err]").innerText().catch(() => "");
+        if (e1 !== "הביטול לא הצליח, ושום דבר לא בוטל. אפשר לנסות שוב בעוד רגע." || (await page.locator("[data-sub-wa]").count())) bad.push("כישלון ראשון: " + e1);
+        await page.locator("[data-sub-yes]").click(); await page.waitForTimeout(600);
+        const e2 = await page.locator("[data-sub-err]").innerText().catch(() => "");
+        const href = await page.locator("[data-sub-wa]").getAttribute("href").catch(() => "");
+        const txt = decodeURIComponent(String(href).split("text=")[1] || "");
+        if (!e2.includes("הביטול לא הצליח, ושום דבר לא בוטל.") || !e2.includes("אפשר לשלוח לנו הודעה, ונבטל עבורך.")) bad.push("כישלון שני: " + e2);
+        if (!String(href).startsWith("https://wa.me/972547304177?text=") || txt !== "היי, ניסיתי להפסיק את המנוי החודשי מהאפליקציה והביטול לא הצליח.\nהמייל שלי: qa@myprime.co.il") bad.push("וואטסאפ: " + txt);
+        const t3 = await page.locator("[data-sub-line]").innerText().catch(() => "");
+        if (t3.includes("בוטל")) bad.push("נראה כבוטל אחרי כישלון");
+        await context.close(); }
+      // v9.01: חיוב שנכשל. בשבוע הראשון לא רואים כלום, מהיום השמיני שורה בלי תאריך וכפתור וואטסאפ.
+      for (const [ago, show] of [[3, false], [6, false], [7, true], [10, true]]) {
+        const { context, page } = await openApp(browser, device, { accessExtra: { sub: { until: endIn(15 - ago), plan: "monthly", next: endIn(-ago), cancelled: "", declined: endIn(-ago) } } });
+        await toProfile(page);
+        const t = await page.locator("[data-sub-line]").innerText().catch(() => "");
+        const wa = await page.locator("[data-sub-declwa]").getAttribute("href").catch(() => null);
+        if (show) {
+          const txt = decodeURIComponent(String(wa || "").split("text=")[1] || "");
+          if (t !== "החיוב החודשי האחרון לא עבר. כדאי לבדוק מול חברת האשראי, ואפשר גם לכתוב לנו ונעזור." || /\d{2}\.\d{2}\./.test(t)) bad.push(`חיוב נכשל לפני ${ago}: ${t}`);
+          if (!String(wa).startsWith("https://wa.me/972547304177?text=") || txt !== "היי, החיוב החודשי במנוי שלי לא עבר.\nהמייל שלי: qa@myprime.co.il") bad.push(`וואטסאפ לפני ${ago}: ${txt}`);
+        } else if (t !== "מנוי חודשי · פעיל" || wa !== null) bad.push(`חיוב נכשל לפני ${ago} כבר מוצג: ${t}`);
+        await context.close();
+      }
+      return { ok: bad.length === 0, detail: bad.join(" · ") || "בלי מנוי: אין שורה · חבילה בלי כפתור · לפרטים, ומשם הפסקה: חלונית, כפתורים שווים, בקשה עם מכשיר · שני כישלונות: כפתור וואטסאפ · חיוב שנכשל רק מהיום השמיני" };
+    },
+  },
+  {
+    // v8.89: מסלולי ההמשך, שלב 2. כרטיס צר מ-14 ימים לפני סוף הגישה, המסך המלא פעם אחת
+    // מ-7 ימים לפני, ואחרי הסוף ההצעה במקום "הגישה הסתיימה". ושני הצדדים: מוקדם מדי,
+    // ומנויה פעילה, אינן רואות כלום.
+    name: "מסלולי ההמשך: כרטיס, מסך מלא פעם אחת, ומסך אחרי הסוף",
+    async run(browser, device) {
+      const bad = [];
+      const endIn = (n) => new Date(Date.parse(TODAY + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
+      // ביום 60 קופצת "משימה חדשה: צום לסירוגין". המסך המלא ממתין לה בכוונה, ולכן סוגרים אותה.
+      const noFast = async (page) => { if (await page.locator("text=משימה חדשה: צום לסירוגין").count()) { await page.locator("text=לא עכשיו").click(); await page.waitForTimeout(400); } };
+      const look = async (page) => ({
+        card: await page.locator('[data-tut="contcard"]').count(),
+        win: await page.locator('[data-cont="win"]').count(),
+        alt: await page.locator('[data-cont="alt"]').count(),
+        ended: await page.locator('[data-cont="ended"]').count(),
+      });
+      // 1. עשרה ימים לפני: כרטיס, בלי מסך מלא. הקשה פותחת, ✕ סוגר.
+      {
+        const { context, page, errors } = await openApp(browser, device, { day: 60, accessExtra: { cont: { track: "smart", end: endIn(10) } } });
+        await noFast(page);
+        let l = await look(page);
+        if (l.card !== 1 || l.alt || l.win) bad.push(`10 ימים: ${JSON.stringify(l)}`);
+        await page.locator('[data-tut="contcard"]').click(); await page.waitForTimeout(300);
+        l = await look(page);
+        if (l.alt !== 1) bad.push("הקשה על הכרטיס לא פתחה את המסך");
+        // v8.90: פתיחה מהכרטיס מסמנת שראתה, ולכן המסך לא יקפוץ לה שוב שבוע לפני הסוף.
+        const seenK = await page.evaluate(() => localStorage.getItem("mp_cont_offer_seen_v1"));
+        if (seenK !== endIn(10)) bad.push(`פתיחה מהכרטיס לא סימנה שראתה: ${seenK}`);
+        const href = await page.locator('[data-cont="pay-monthly"]').getAttribute("href").catch(() => "");
+        if (!/monthly-smart1\?email=qa%40myprime\.co\.il/.test(href || "")) bad.push(`קישור חודשי: ${href}`);
+        const half = await page.locator('[data-cont="pay-half"]').getAttribute("href").catch(() => "");
+        if (!/\/half-299\?/.test(half || "")) bad.push(`קישור חצי שנה: ${half}`);
+        if (!(await page.locator("text=הדרך שלך רק מתחילה").count())) bad.push("אין כותרת הגרסה בלי מספרים");
+        await page.locator("text=✕ סגירה").click(); await page.waitForTimeout(300);
+        if ((await look(page)).alt) bad.push("✕ לא סגר");
+        if (errors.length) bad.push("שגיאה: " + errors[0]);
+        await context.close();
+      }
+      // 2. חמישה ימים לפני, עם מספרים מכובדים: המסך המלא מעצמו, "אחר כך" סוגר, ובטעינה הבאה לא חוזר.
+      {
+        const checkins = {}; const log = [];
+        // v8.90: ימי יומן לפי יומן המעקב, גם יום חלקי בלי מדליה. אימוני כוח לפי סרטוני
+        // האימון שהפעילה, ולא לפי הסימון ביומן: כאן 20 סימונים ביומן, 7 אימוני כוח ואימון מוביליטי אחד (v8.91), ושיעור ההסבר על המוביליטי אינו אימון.
+        for (let i = 0; i < 20; i++) { const d = endIn(-i - 6); checkins[d] = { _done: true, strength: true }; log.push({ id: "x" + i, date: d, name: "תפוח", kcal: 50, p: 0, f: 0, c: 12, g: 100, meal: "בוקר" }); }
+        for (let i = 0; i < 4; i++) checkins[endIn(-i - 30)] = { steps: 4000 };
+        const vids = { "W2D3-1": 1, "W2D5-0": 1, "W3D1-2": 1, "W3D3-1": 1, "W3D5-0": 1, "W4D1-2": 1, "W4D3-0": 1, "W9D1-2": 1, "W9D1-1": 1 };
+        const { context, page, errors } = await openApp(browser, device, { day: 60, seed: { checkins, log }, accessExtra: { cont: { track: "smart", end: endIn(5) } }, beforeLoad: (c) => c.addInitScript((v) => { localStorage.setItem("mp_content_done_v1", JSON.stringify(v)); }, vids) });
+        await noFast(page);
+        let l = await look(page);
+        if (l.win !== 1) bad.push(`5 ימים: המסך המלא לא נפתח מעצמו ${JSON.stringify(l)}`);
+        const st = await page.locator('[data-cont="stats"]').innerText().catch(() => "");
+        if (!/20[\s\S]*מדליות/.test(st) || !/24[\s\S]*ימי יומן/.test(st) || !/8[\s\S]*אימונים/.test(st) || /אימוני כוח/.test(st)) bad.push(`מספרים: ${st}`);
+        // v8.93: שורת טקסט ולא תיבות, והישג חלופי אחרי שלושת הקבועים (20 ימים ברצף).
+        if (process.env.E2E_SHOTS && device.name === "אייפון (מנוע כרום)") { await page.locator('[data-cont="stats"]').scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.E2E_SHOTS}/cont-stats.png` }); }
+        if (!/הנה כמה דברים חשובים שהשגת עד כה/.test(st) || !/20[\s\S]*ימים ברצף/.test(st)) bad.push(`שורת ההישגים: ${st}`);
+        if (!(await page.locator("text=תסתכלי איזו דרך עשית").count())) bad.push("אין כותרת עם מספרים");
+        await page.locator("text=אחר כך").click(); await page.waitForTimeout(300);
+        if ((await look(page)).win) bad.push("אחר כך לא סגר");
+        await page.reload({ waitUntil: "domcontentloaded" }); await page.waitForTimeout(2600);
+        await noFast(page);
+        l = await look(page);
+        if (l.win || l.alt) bad.push("המסך המלא חזר אחרי טעינה");
+        if (l.card !== 1) bad.push("הכרטיס נעלם אחרי טעינה");
+        if (errors.length) bad.push("שגיאה: " + errors[0]);
+        await context.close();
+      }
+      // 2ב. v8.93: רק שני הישגים מעל הרף (12 מדליות לסירוגין ו-16 ימי יומן, בלי רצף ובלי אימונים):
+      // שניים אינם מספיקים, והיא מקבלת את הגרסה בלי מספרים.
+      {
+        const checkins = {};
+        for (let i = 0; i < 12; i++) checkins[endIn(-6 - i * 2)] = { _done: true };
+        for (let i = 0; i < 4; i++) checkins[endIn(-40 - i * 2)] = { steps: 4000 };
+        const { context, page, errors } = await openApp(browser, device, { day: 60, seed: { checkins }, accessExtra: { cont: { track: "smart", end: endIn(5) } } });
+        await noFast(page);
+        const l = await look(page);
+        if (l.alt !== 1 || l.win || (await page.locator('[data-cont="stats"]').count())) bad.push(`שני הישגים: ${JSON.stringify(l)}`);
+        if (errors.length) bad.push("שגיאה: " + errors[0]);
+        await context.close();
+      }
+      // 3. עשרים יום לפני: כלום. 4. מנויה פעילה חמישה ימים לפני: כלום.
+      for (const [label, extra] of [["20 ימים", { cont: { track: "smart", end: endIn(20) } }], ["מנויה", { cont: { track: "smart", end: endIn(5) }, sub: { until: endIn(30), plan: "monthly" } }], ["בלי cont", {}]]) {
+        const { context, page } = await openApp(browser, device, { day: 60, accessExtra: extra });
+        await noFast(page);
+        const l = await look(page);
+        if (l.card || l.win || l.alt) bad.push(`${label}: ${JSON.stringify(l)}`);
+        await context.close();
+      }
+      // 5. אחרי הסוף: ההצעה במקום "הגישה הסתיימה", עם "כבר שילמתי". ובלי cont, הנוסח הישן.
+      for (const withCont of [true, false]) {
+        // v8.95: מסך הסיום בלי שורת ההישגים, גם למי שיש לה הרבה.
+        const checkins = {}; for (let i = 0; i < 20; i++) checkins[endIn(-i - 6)] = { _done: true, strength: true };
+        const { context, page } = await openApp(browser, device, { day: 80, seed: { checkins }, accessExtra: { allowed: false, reason: "expired", ...(withCont ? { cont: { track: "smart", end: endIn(-3) } } : {}) } });
+        const l = await look(page);
+        if (withCont && (await page.locator('[data-cont="stats"]').count())) bad.push("מסך הסיום מציג את שורת ההישגים");
+        const old = await page.locator("text=תקופת השימוש באפליקציה הסתיימה").count();
+        if (withCont && (l.ended !== 1 || old || !(await page.locator("text=כבר שילמתי, להיכנס").count()))) bad.push(`אחרי הסוף: ${JSON.stringify(l)} old=${old}`);
+        if (!withCont && (l.ended || !old)) bad.push(`אחרי הסוף בלי cont: ended=${l.ended} old=${old}`);
+        await context.close();
+      }
+      // 6. v9.08: כפתור החזרה של הטלפון סוגר את המסך המלא, והאפליקציה נשארת פתוחה.
+      // ובמכשיר שהאחסון בו חסום, המסך אינו קופץ שוב אחרי שנסגר.
+      {
+        const { context, page, errors } = await openApp(browser, device, { day: 60, accessExtra: { cont: { track: "smart", end: endIn(5) } }, beforeLoad: (c) => c.addInitScript(() => {
+          const orig = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (k, v) { if (k === "mp_cont_offer_seen_v1") throw new Error("blocked"); return orig.call(this, k, v); };
+        }) });
+        await noFast(page);
+        if ((await look(page)).alt !== 1) bad.push("חזרה: המסך המלא לא נפתח");
+        await page.goBack().catch(() => {}); await page.waitForTimeout(500);
+        let l = await look(page);
+        if (l.alt || l.win) bad.push("חזרה לא סגרה את המסך");
+        if (!(await page.locator('[data-tut="contcard"]').count())) bad.push("אחרי החזרה האפליקציה לא על המסך");
+        await page.waitForTimeout(800);
+        l = await look(page);
+        if (l.alt || l.win) bad.push("אחסון חסום: המסך קפץ שוב אחרי שנסגר");
+        if (errors.length) bad.push("שגיאה: " + errors[0]);
+        await context.close();
+      }
+      // 7. v9.08: אחרי הסוף, התאריך עם השנה, והמאוחר מבין סוף התוכנית לסוף המנוי.
+      {
+        const dmy = (y) => y.slice(8, 10) + "." + y.slice(5, 7) + "." + y.slice(0, 4);
+        const { context, page } = await openApp(browser, device, { day: 120, accessExtra: { allowed: false, reason: "expired", cont: { track: "smart", end: endIn(-40) }, hadSub: { until: endIn(-4), plan: "monthly" } } });
+        if (!(await page.locator(`text=הגישה שלך לאפליקציה הסתיימה ב-${dmy(endIn(-4))}`).count())) bad.push("אחרי הסוף עם מנוי: התאריך אינו של סוף המנוי עם השנה");
+        await context.close();
+      }
+      return { ok: bad.length === 0, detail: bad.join(" · ") || "10 ימים: כרטיס, מסך בהקשה וקישורי תשלום · 5 ימים: מסך מלא עם מספרים, פעם אחת · 20 ימים, מנויה ובלי cont: כלום · אחרי הסוף: ההצעה, ובלי cont הנוסח הישן · חזרה סוגרת, אחסון חסום לא חוזר · תאריך הסיום לפי המנוי ועם שנה" };
+    },
+  },
+  {
     // v7.50: הזנה ידנית במצב "ל-100 גרם" נשלחת כמועמד לחיפוש לכל הנשים, ובמצב "לכל המנה"
     // לא, כי אלה ערכי הצלחת שלה ולא של המוצר. שני הצדדים באותה הרצה, כי קריאה שלא נשלחת
     // אף פעם נראית בדיוק כמו קריאה שלא נשלחת בכוונה.
@@ -2378,6 +2614,46 @@ const CHECKS = [
         if (await cancel.count()) await cancel.click();
         await page.waitForTimeout(400);
       }
+      await context.close();
+      return { ok: bad.length === 0 && errors.length === 0, detail: bad.length ? bad.join(" · ") : `שגיאות ${errors.length ? errors[0].slice(0, 40) : "אין"}` };
+    },
+  },
+  {
+    // v9.07: חיפוש בשאלות ותשובות. רון: "שזה יהיה חיפוש טוב, שהם כן ימצאו דברים".
+    // שני הצדדים: חיפוש שמוצא (גם רק בתשובה, עם סימון), וחיפוש שלא מוצא.
+    name: "חיפוש בשאלות ותשובות מוצא, מסמן, ואומר כשאין",
+    async run(browser, device) {
+      const { context, page, errors } = await openApp(browser, device);
+      const bad = [];
+      await page.locator("text=פרופיל").last().click();
+      await page.waitForTimeout(600);
+      await page.locator("text=שאלות, תשובות ועזרה").first().click();
+      await page.waitForTimeout(600);
+      const more = await page.locator("[data-faq-more]").innerText().catch(() => "");
+      if (!more.includes("בבועת ההערות או בוואטסאפ")) bad.push("שורת ההפניה: " + more.slice(0, 50));
+      if (await page.locator("text=אפשר לשלוח אותה בקבוצה").count()) bad.push("נשאר 'בקבוצה'");
+      const total = await page.locator("[data-faq-item]").count();
+      const s = page.locator("[data-faq-search]");
+      await s.fill("משקלים");
+      await page.waitForTimeout(300);
+      const first = await page.locator("[data-faq-item]").first().innerText().catch(() => "");
+      if (!first.startsWith("איך אני יודעת מתי נכון להעלות דרגת קושי")) bad.push("משקלים: " + first.slice(0, 30));
+      if (await page.locator("text=סיור באפליקציה").count()) bad.push("כפתור הסיור לא מוסתר בזמן חיפוש");
+      if (!(await page.locator("[data-faq-snip] mark").count())) bad.push("אין קטע מסומן מהתשובה");
+      await page.locator("[data-faq-item]").first().click();
+      await page.waitForTimeout(300);
+      const marks = await page.locator("[data-faq-item] mark").count();
+      if (marks < 3) bad.push("סימונים בתשובה הפתוחה: " + marks);
+      if (!(await page.locator("b:has-text('ומה אם זה ממש קשה לך?')").count())) bad.push("כותרת בתוך התשובה אינה מודגשת");
+      await s.fill("מתכון");
+      await page.waitForTimeout(300);
+      const empty = await page.locator("[data-faq-empty]").innerText().catch(() => "");
+      if (!empty.startsWith("לא נמצאה שאלה מתאימה.")) bad.push("ריק: " + empty.slice(0, 30));
+      if (!(await page.locator('[data-faq-empty] a[href="https://wa.me/972547304177"]').count())) bad.push("אין קישור וואטסאפ בריק");
+      await page.locator('button[aria-label="ניקוי"]').click();
+      await page.waitForTimeout(300);
+      const back = await page.locator("[data-faq-item]").count();
+      if (back !== total) bad.push(`אחרי ניקוי ${back} מתוך ${total}`);
       await context.close();
       return { ok: bad.length === 0 && errors.length === 0, detail: bad.length ? bad.join(" · ") : `שגיאות ${errors.length ? errors[0].slice(0, 40) : "אין"}` };
     },

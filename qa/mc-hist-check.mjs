@@ -114,7 +114,7 @@ const want = [
   [{ field: "buy", to: "SMART" }, "קנתה סמארט"], [{ field: "buy", to: "360" }, "קנתה 360"],
 ];
 for (const [L, w] of want) ck("נוסח: " + w, T(L) === w, T(L));
-ck("במסך: היומן ממוזג עם יומן המשרד", html.includes("(w.log||[]).concat((w.mcHist||[])") && html.includes("w.mcHist = s.state === \"ok\""));
+ck("במסך: היומן ממוזג עם יומן המשרד", html.includes("var all = (w.log||[]).concat(") && html.includes(".concat((w.mcHist||[])") && html.includes("w.mcHist = s.state === \"ok\""));
 const adm = fs.readFileSync("api/admin.js", "utf8");
 ck("השרת: היומן חוזר עם נתוני השימוש", adm.includes("return res.status(200).json({ ok: true, usage, hist });"));
 ck("השרת: קנייה נרשמת בשני הנתיבים", (adm.match(/await histBuy\(body, "(SMART|360)"/g) || []).length === 2);

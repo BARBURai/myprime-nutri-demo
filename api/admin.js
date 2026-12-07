@@ -18,6 +18,7 @@
 // GET  /api/admin?key=<ADMIN_KEY>              -> { ok, women[], headers, today }
 // POST /api/admin?key=<ADMIN_KEY>              -> { email, until, by }   ("" clears it)
 
+import { capLog, LOG_OLD } from "./_logarch.js";
 import { gzipSync } from "node:zlib";
 import webpush from "web-push";
 import { decideAccess } from "./_product.js";
@@ -45,6 +46,7 @@ async function histBuy(body, product, rp) {
 import { giftEvent, giftRetry, GIFT_TAG, GIFT_DATE_FIELD } from "./_gift.js";
 import { addDaysYmd } from "./_product.js";
 import { addMonthsYmd } from "./_product.js";
+import { SUB_HASH, SUB_PLAN_TAG_IDS, SUB_CANCEL_TAG, SUB_DECLINE_TAG, SUB_UNTIL_FIELD, handleEvent as subEvent, SUB_PHOTO_LIMIT, secretOk as subSecretOk, handleCharge as subCharge, sweep as subSweep, cancelSub, selfCancel, addMonthIso as subAddMonth, payRecurringUrl, parseRec as parseSubRec, subStatus, subPhotoKey, recPlan } from "./_sub.js";
 import { fetchPayments } from "./_payments.js";
 import { loadTargets, summary as announceSummary, sendAll as announceSend, announceLock, ANNOUNCE_TAG, ANNOUNCE_LOG, isQuietDay as announceQuiet } from "./_announce.js";
 import { cleanEmail } from "./_email.js";
@@ -140,7 +142,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "8.82";
+const ADMIN_VERSION = "9.08";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -393,7 +395,7 @@ export async function freezeSweep({ RU, RT, today, at, writeMc, untag }) {
     fresh.freeze = { ...fresh.freeze, ended: today, endedBy: "מערכת" };
     const log = Array.isArray(fresh.log) ? fresh.log : [];
     log.unshift({ at, by: "מערכת", field: "freezeEnd", from: fz.from || "", to: fz.back + "|" + fz.week, tag: tagOff ? "1" : "" });
-    fresh.log = log.slice(0, 20);
+    fresh.log = await capLog((c) => redisPost(RU, RT, c), email, log);
     await redis(RU, RT, "HSET", "admin:overrides", email, JSON.stringify(fresh));
     out.ended.push(email);
   }
@@ -453,10 +455,10 @@ async function whoIs(key, RU, RT) {
 // these makes her a new person to us: no backup, no usage history, no clerk decisions. Her
 // diary itself is not here - it lives on her phone and is not keyed by address - so it
 // survives the change on the device she is already using.
-const MOVE_HASHES = ["admin:overrides", "admin:seen", "admin:usage"];
+const MOVE_HASHES = ["admin:overrides", "admin:seen", "admin:usage", SUB_HASH];
 // v8.62: מה שהשער והמשרד קוראים לפי המייל, ושאסור לדרוס אצל הכתובת החדשה.
 const MOVE_HASHES_NX = [REF_BONUS, REF_MINE, REF_CREDIT, REF_BY, PROMO_NOV26, PROMO360_KEY, PROMO360_START, "notes:replies", "notes:pending"];
-const MOVE_KEYS_NX = ["notes:", "bk:hist:", "ai:photos:", "bkmail:"];
+const MOVE_KEYS_NX = ["notes:", "bk:hist:", "ai:photos:", "bkmail:", LOG_OLD];
 async function moveRecords(RU, RT, from, to) {
   const moved = [], kept = [];
   for (const h of MOVE_HASHES) {
@@ -569,6 +571,105 @@ async function sendReport(subject, html) {
   } catch (e) { return false; }
 }
 
+// ===== מה שהמנוי החודשי צריך מהקובץ הזה. v8.10 =====
+// הלוגיקה עצמה ב-`api/_sub.js`, בלי רשת, כדי שבדיקה תריץ אותה מול Redis מדומה.
+function subDeps(RU, RT, by) {
+  const flat = (v) => {
+    const o = {};
+    if (Array.isArray(v)) { for (let i = 0; i < v.length; i += 2) o[v[i]] = v[i + 1]; return o; }
+    return v && typeof v === "object" ? v : o;
+  };
+  return {
+    cmd: (arr) => redisPost(RU, RT, arr),
+    // כל מי שרשומה: מהשרת, ובכל תקלה שם מהגיליון, ועוד ההוספות הידניות. **אם שניהם נופלים
+    // זה זורק**, ודף התשלום מקבל 503 ומנסה שוב, במקום שאישה רשומה תיקרא כמי שאינה קיימת.
+    loadList: async () => {
+      let sheet = null;
+      try { sheet = await serverSheet(RU, RT); } catch (e) { sheet = null; }
+      if (!sheet) sheet = await loadSheet(process.env.ACCESS_SHEET_CSV_URL, RU, RT);
+      const list = (sheet.women || []).map((w) => ({ email: w.email, phone: w.phone }));
+      const manual = flat(await redisPost(RU, RT, ["HGETALL", "admin:manual"]));
+      Object.keys(manual).forEach((em) => { let m = null; try { m = JSON.parse(manual[em]); } catch (e) {} list.push({ email: em, phone: (m && m.phone) || "" }); });
+      return list;
+    },
+    loadEmailOld: async () => flat(await redisPost(RU, RT, ["HGETALL", "admin:emailold"])),
+    tag: async (phone, on) => {
+      if (!process.env.MANYCHAT_TOKEN) return "off";
+      let sub;
+      try { sub = await mcFind(phone); } catch (e) { return "failed"; }
+      if (!sub) return "not_found";
+      // v8.96: אצלנו רק מורידים, ואת תגיות שני המסלולים, כי מי שעברה ממסלול למסלול
+      // קיבלה בדף התשלום את שתיהן. **הוספה נעשית בדף התשלום בלבד.**
+      if (on) return "off";
+      try {
+        let ok = true;
+        for (const id of SUB_PLAN_TAG_IDS) {
+          const r = await mc("/fb/subscriber/removeTag", { subscriber_id: sub.id, tag_id: id });
+          if (!r.ok) ok = false;
+        }
+        return ok ? "ok" : "failed";
+      } catch (e) { return "failed"; }
+    },
+    // ביטול או חיוב שנכשל, v8.96: התאריך לשדה, ואז התגית יורדת ונוספת מחדש, כדי
+    // שהאוטומציה של רון במניצ'ט תירה גם אצל מי שכבר קיבלה אותה פעם.
+    notify: async (phone, kind, untilIl) => {
+      if (!process.env.MANYCHAT_TOKEN) return "off";
+      let sub;
+      try { sub = await mcFind(phone); } catch (e) { return "failed"; }
+      if (!sub) return "not_found";
+      const tag_name = kind === "cancel" ? SUB_CANCEL_TAG : SUB_DECLINE_TAG;
+      try {
+        const f = await mc("/fb/subscriber/setCustomFieldByName", { subscriber_id: sub.id, field_name: SUB_UNTIL_FIELD, field_value: untilIl });
+        if (!f.ok) return "failed";
+        await mc("/fb/subscriber/removeTagByName", { subscriber_id: sub.id, tag_name });
+        const a = await mc("/fb/subscriber/addTagByName", { subscriber_id: sub.id, tag_name });
+        return a.ok ? "ok" : "failed";
+      } catch (e) { return "failed"; }
+    },
+    // v9.05: חידוש אחרי ביטול. "בוטל" יורדת, ותגית המסלול יורדת ונוספת מחדש כדי שהודעת
+    // ההפעלה במניצ'ט תירה. מסלול: monthly או half.
+    reactivate: async (phone, plan) => {
+      if (!process.env.MANYCHAT_TOKEN) return "off";
+      let sub;
+      try { sub = await mcFind(phone); } catch (e) { return "failed"; }
+      if (!sub) return "not_found";
+      const id = plan === "half" ? SUB_PLAN_TAG_IDS[1] : SUB_PLAN_TAG_IDS[0];
+      try {
+        await mc("/fb/subscriber/removeTagByName", { subscriber_id: sub.id, tag_name: SUB_CANCEL_TAG });
+        await mc("/fb/subscriber/removeTag", { subscriber_id: sub.id, tag_id: id });
+        const a = await mc("/fb/subscriber/addTag", { subscriber_id: sub.id, tag_id: id });
+        return a.ok ? "ok" : "failed";
+      } catch (e) { return "failed"; }
+    },
+    mail: (subject, html) => sendReport(subject, html),
+    log: async (email, entry) => {
+      let cur = {};
+      const old = await redis(RU, RT, "HGET", "admin:overrides", email);
+      if (old) cur = JSON.parse(old) || {};
+      const log = Array.isArray(cur.log) ? cur.log.slice() : [];
+      log.unshift({ at: new Date().toISOString(), by, ...entry });
+      cur.log = await capLog((c) => redisPost(RU, RT, c), email, log);
+      await redisPost(RU, RT, ["HSET", "admin:overrides", email, JSON.stringify(cur)]);
+    },
+    bump: () => bumpRev(RU, RT),
+    pay: async (body) => {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 20000);
+      try {
+        const r = await fetch(payRecurringUrl(process.env), {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-sub-key": process.env.APP_SUB_KEY || "" },
+          body: JSON.stringify(body),
+          signal: ctl.signal,
+        });
+        let j = null;
+        try { j = await r.json(); } catch (e) {}
+        return { status: r.status, json: j };
+      } finally { clearTimeout(timer); }
+    },
+  };
+}
+
 async function nameFix({ RU, RT, live, cap, batch, prefer, skip, by }) {
   const failHtml = (why) => `<div dir="rtl" style="font-family:Arial,sans-serif"><h2>תיקון שמות שבועי</h2><p><b>לא שונה כלום.</b> ${why}</p></div>`;
   if (!RU || !RT) return { ok: false, error: "no_store", html: failHtml("השרת לא זמין.") };
@@ -665,8 +766,20 @@ async function sendTracks(res, RU, RT, only360) {
   } catch (e) { return res.status(502).json({ ok: false, error: "read_failed" }); }
 }
 
+export function keyOf(req) {
+  const q = String((req.query && req.query.key) || "");
+  if (q) return q;
+  const h = (req.headers || {});
+  const x = String(h["x-admin-key"] || "").trim();
+  if (x) return x;
+  const m = String(h.authorization || "").match(/^Bearer\s+(\S+)$/i);
+  return m ? m[1] : "";
+}
+
 export default async function handler(req, res) {
-  const key = String(req.query.key || "");
+  // **הקוד מהכתובת גובר, ובלעדיו הכותרת. v8.85.** צ'אט התמיכה שולח תשובות להערות עם קוד
+  // עובדת משלו, והכספת של הסביבה מזריקה מפתח רק בכותרת. המסך עצמו לא השתנה.
+  const key = keyOf(req);
   const RU = process.env.UPSTASH_REDIS_REST_URL;
   const RT = process.env.UPSTASH_REDIS_REST_TOKEN;
   // **עדכון ישיר ממניצ'ט. v7.65.** מניצ'ט אינו מחזיק מפתח של המשרד, ולכן הכתובת הזאת
@@ -678,6 +791,43 @@ export default async function handler(req, res) {
     if (!RU || !RT) return res.status(503).json({ ok: false, error: "no_store" });
     try {
       const out = await mcIngest(req.body, RU, RT);
+      return res.status(out.status).json(out.json);
+    } catch (e) { return res.status(500).json({ ok: false, error: "store_failed" }); }
+  }
+  // **המנוי החודשי מדף התשלום. v8.10.** ראה `api/_sub.js`. נבדק במפתח משלו, `APP_SUB_KEY`
+  // בכותרת `x-sub-key`, לפני מפתח המשרד, בדיוק כמו מניצ'ט למעלה. **בלי המשתנה הכתובת סגורה.**
+  // יושב כאן ולא בקובץ חדש, כי בוורסל יש תקרה של 12 פונקציות.
+  if (req.query.subcharge !== undefined) {
+    if (req.method !== "POST") return res.status(405).json({ ok: false });
+    if (!subSecretOk(req, process.env)) return res.status(401).json({ ok: false, error: "unauthorized" });
+    if (!RU || !RT) return res.status(503).json({ ok: false, error: "no_store" });
+    try {
+      // v8.96: ביטול בקארדקום וחיוב שנכשל מגיעים לאותה כתובת, באירוע אחר.
+      let ev = req.body;
+      if (typeof ev === "string") { try { ev = JSON.parse(ev); } catch (e) { ev = null; } }
+      const kind = ev && ev.event;
+      const out = (kind === "cancelled" || kind === "declined")
+        ? await subEvent(ev, subDeps(RU, RT, "דף התשלום"), new Date().toISOString(), israelDay(0))
+        : await subCharge(req.body, subDeps(RU, RT, "דף התשלום"), new Date().toISOString());
+      return res.status(out.status).json(out.json);
+    } catch (e) { return res.status(500).json({ ok: false, error: "store_failed" }); }
+  }
+  // **הפסקת המנוי מתוך האפליקציה. v8.99.** פתוח בלי מפתח, כי האפליקציה היא ששולחת, ולכן
+  // **מותר רק ממכשיר שרשום תחת המייל שלה** (`devices:<email>`, שהשער כותב בכל כניסה).
+  // גוף: { email, device, attempt }. ראה `selfCancel` ב-`api/_sub.js`.
+  if (req.query.subself !== undefined) {
+    if (req.method !== "POST") return res.status(405).json({ ok: false });
+    if (!RU || !RT) return res.status(503).json({ ok: false, error: "no_store" });
+    let b = req.body;
+    if (typeof b === "string") { try { b = JSON.parse(b); } catch (e) { b = {}; } }
+    b = b || {};
+    const deps = subDeps(RU, RT, "היא עצמה");
+    deps.deviceOk = async (email, device) => {
+      const sc = await redisPost(RU, RT, ["ZSCORE", `devices:${email}`, device]);
+      return sc !== null && sc !== undefined && sc !== "";
+    };
+    try {
+      const out = await selfCancel({ email: b.email, device: b.device, attempt: b.attempt }, deps, new Date().toISOString(), israelDay(0));
       return res.status(out.status).json(out.json);
     } catch (e) { return res.status(500).json({ ok: false, error: "store_failed" }); }
   }
@@ -765,6 +915,16 @@ export default async function handler(req, res) {
       }
       return res.status(200).json({ ok: true, ...out, gift });
     } catch (e) { return res.status(500).json({ ok: false, error: "watch_failed" }); }
+  }
+  // הסריקה היומית שמורידה את התגית כשהמנוי הסתיים. מוורסל בלבד.
+  if (req.query.subsweep !== undefined) {
+    const auth = req.headers.authorization || "";
+    if (!process.env.CRON_SECRET || auth !== `Bearer ${process.env.CRON_SECRET}`) return res.status(401).json({ ok: false, error: "unauthorized" });
+    if (!RU || !RT) return res.status(503).json({ ok: false, error: "no_store" });
+    try {
+      const out = await subSweep(subDeps(RU, RT, "סריקה יומית"), israelDay(0), new Date().toISOString());
+      return res.status(200).json({ ok: true, checked: out.checked, ended: out.ended.length, untagged: out.untagged.length, failed: out.failed.length });
+    } catch (e) { return res.status(500).json({ ok: false, error: "sweep_failed" }); }
   }
   // סוף הקפאה ביום החזרה, ותגית ההקפאה יורדת במניצ'ט. מוורסל בלבד. v8.20.
   if (req.query.freezesweep !== undefined) {
@@ -915,6 +1075,17 @@ export default async function handler(req, res) {
     } catch (e) { return res.status(200).json({ ok: false, error: "read_failed" }); }
   }
 
+  // **ביטול מנוי חודשי, מהכרטיס אל דף התשלום. v8.10.** כל מפתח של המשרד, כמו כל פעולה אחרת
+  // במסך. **רק תשובה 200 משם משנה משהו אצלנו**, וכל השאר נאמר לפקידה כביטול שנכשל.
+  if (req.method === "POST" && req.body && (typeof req.body === "string" ? req.body.includes("subCancel") : req.body.subCancel)) {
+    let body = req.body;
+    if (typeof body === "string") { try { body = JSON.parse(body); } catch (e) { body = {}; } }
+    if (!RU || !RT) return res.status(500).json({ ok: false, error: "no_store" });
+    const by = me.owner ? (String((body && body.by) || "").trim().slice(0, 40) || "מנהל") : me.name;
+    const out = await cancelSub({ email: String((body && body.subCancel) || ""), by, src: "admin" }, subDeps(RU, RT, by), new Date().toISOString(), israelDay(0));
+    return res.status(out.status).json(out.json);
+  }
+
   // **שיוך ידני של חברה למזמינה. v8.41.** כל מפתח של המשרד. `refLink` הוא המייל של החברה, ו-`refFrom`
   // הקוד או המייל של המזמינה. עובר באותו `refCharge`, ושורה ביומן של שתיהן.
   if (req.method === "POST" && req.body && (typeof req.body === "string" ? req.body.includes("refLink") : req.body.refLink)) {
@@ -931,9 +1102,9 @@ export default async function handler(req, res) {
           let cur = {};
           const old = await redis(RU, RT, "HGET", "admin:overrides", email);
           if (old) cur = JSON.parse(old) || {};
-          const log = Array.isArray(cur.log) ? cur.log.slice(0, 19) : [];
+          const log = Array.isArray(cur.log) ? cur.log.slice() : [];
           log.unshift({ at: new Date().toISOString(), by, ...entry });
-          cur.log = log.slice(0, 20);
+          cur.log = await capLog((c) => redisPost(RU, RT, c), email, log);
           await redisPost(RU, RT, ["HSET", "admin:overrides", email, JSON.stringify(cur)]);
         };
         try { await note(out.json.friend, { field: "refby", to: out.json.from }); await note(out.json.from, { field: "reffriend", to: out.json.friend }); } catch (e) {}
@@ -1127,6 +1298,18 @@ export default async function handler(req, res) {
       try { const h = JSON.parse((await redis(RU, RT, "HGET", HIST_KEY, em)) || "[]"); if (Array.isArray(h)) hist = h; } catch (e) {}
       return res.status(200).json({ ok: true, usage, hist });
     } catch (e) { return res.status(200).json({ ok: false, error: "usage_failed" }); }
+  }
+
+  // **v9.01: השורות הישנות של היומן, בלחיצה על "הצגת שורות ישנות".** ראה `api/_logarch.js`.
+  // לכל קוד של המשרד, קריאה בלבד. מוחזרות החדשה ראשונה.
+  if (req.method === "GET" && req.query.logold) {
+    const em = String(req.query.logold).trim().toLowerCase();
+    if (!RU || !RT) return res.status(200).json({ ok: false, error: "no_store" });
+    try {
+      const raw = await redisPost(RU, RT, ["LRANGE", LOG_OLD + em, "0", "-1"]);
+      const list = (Array.isArray(raw) ? raw : []).map((x) => { try { return JSON.parse(x); } catch (e) { return null; } }).filter(Boolean).reverse();
+      return res.status(200).json({ ok: true, log: list });
+    } catch (e) { return res.status(200).json({ ok: false, error: "logold_failed" }); }
   }
 
   // **v8.65: התשלומים שלה בקארדקום, כשלשונית "תשלומים" נפתחת.** ראה `api/_payments.js`.
@@ -1358,9 +1541,9 @@ JSON בלבד, בלי שום טקסט אחר:
       let cur = {};
       const old = await redis(RU, RT, "HGET", "admin:overrides", to);
       if (old) cur = JSON.parse(old) || {};
-      const log = Array.isArray(cur.log) ? cur.log.slice(0, 19) : [];
+      const log = Array.isArray(cur.log) ? cur.log.slice() : [];
       log.unshift({ at: rec.at, by, field: "fixemail", from: phone, to });
-      cur.log = log.slice(0, 20);
+      cur.log = await capLog((c) => redisPost(RU, RT, c), to, log);
       await redis(RU, RT, "HSET", "admin:overrides", to, JSON.stringify(cur));
       await bumpRev(RU, RT); // מסכים פתוחים אחרים יתעדכנו. v7.95.
     } catch (e) {}
@@ -1415,9 +1598,9 @@ JSON בלבד, בלי שום טקסט אחר:
       let cur = {};
       const old = await redis(RU, RT, "HGET", "admin:overrides", email);
       if (old) cur = JSON.parse(old) || {};
-      const log = Array.isArray(cur.log) ? cur.log.slice(0, 19) : [];
+      const log = Array.isArray(cur.log) ? cur.log.slice() : [];
       log.unshift({ at: rec.at, by, field: "added", to: start });
-      cur.log = log.slice(0, 20);
+      cur.log = await capLog((c) => redisPost(RU, RT, c), email, log);
       await redis(RU, RT, "HSET", "admin:overrides", email, JSON.stringify(cur));
       await bumpRev(RU, RT); // מסכים פתוחים אחרים יתעדכנו. v7.95.
     } catch (e) {}
@@ -1456,9 +1639,9 @@ JSON בלבד, בלי שום טקסט אחר:
       let cur = {};
       const old = await redis(RU, RT, "HGET", "admin:overrides", to);
       if (old) cur = JSON.parse(old) || {};
-      const log = Array.isArray(cur.log) ? cur.log.slice(0, 19) : [];
+      const log = Array.isArray(cur.log) ? cur.log.slice() : [];
       log.unshift({ at: new Date().toISOString(), by, field: "email", from, to, ...(kept.length ? { kept } : {}) });
-      cur.log = log.slice(0, 20);
+      cur.log = await capLog((c) => redisPost(RU, RT, c), to, log);
       await redis(RU, RT, "HSET", "admin:overrides", to, JSON.stringify(cur));
       await bumpRev(RU, RT); // מסכים פתוחים אחרים יתעדכנו. v7.95.
     } catch (e) {}
@@ -1657,7 +1840,7 @@ JSON בלבד, בלי שום טקסט אחר:
         } catch (e) { /* an unreadable sheet must not block the save */ }
       }
 
-      const log = Array.isArray(cur.log) ? cur.log.slice(0, 19) : [];
+      const log = Array.isArray(cur.log) ? cur.log.slice() : [];
       const at = new Date().toISOString();
       if (hasUntil) {
         log.unshift({ at, by, field: "until", from: cur.until || (sheetRow ? sheetRow.sheetEnd : "") || "", to: until });
@@ -1742,7 +1925,7 @@ JSON בלבד, בלי שום טקסט אחר:
         last: hasName ? last : (cur.last || ""),
         glow: hasGlow ? glow : (cur.glow || ""),
         glowFull: hasGlowFull ? glowFull : (cur.glowFull || ""),
-        by, at, log: log.slice(0, 20),
+        by, at, log: await capLog((c) => redisPost(RU, RT, c), email, log),
       });
       await redis(RU, RT, "HSET", "admin:overrides", email, rec);
       await bumpRev(RU, RT); // מסכים פתוחים אחרים יתעדכנו. v7.95.
@@ -1797,7 +1980,7 @@ JSON בלבד, בלי שום טקסט אחר:
 
   // Two HGETALLs for the whole cohort, not one lookup per woman: at 1,300 rows the
   // per-woman version would be 2,600 round trips and the screen would never load.
-  let overrides = {}, seen = {}, emailMap = {}, emailOld = {}, manual = {}, glowStart = {}, mcFlags = {}, refBonus = {}, refBy = {}, refMine = {}, promoStart = {};
+  let overrides = {}, seen = {}, emailMap = {}, emailOld = {}, manual = {}, glowStart = {}, mcFlags = {}, subs = {}, refBonus = {}, refBy = {}, refMine = {}, promoStart = {};
   const appEmails = new Set();
   if (RU && RT) {
     const flat = (v) => {
@@ -1815,6 +1998,8 @@ JSON בלבד, בלי שום טקסט אחר:
     // היום הראשון שבו נכנסה לקורס. **זה אינו תאריך הקנייה**, שאינו קיים אצלנו
     // בשום מקום, אלא הרגע שבו הקורס נפתח לה בפועל. נתפס ב-HSETNX בשער.
     try { glowStart = flat(await redis(RU, RT, "HGETALL", "glow:start")); } catch (e) {}
+    // המנויות החודשיות מדף התשלום. v8.10. **קריאה של מסמך POST**, כי הערכים כוללים רשימת חיובים.
+    try { subs = flat(await redisPost(RU, RT, ["HGETALL", SUB_HASH])); } catch (e) {}
     // חברה מביאה חברה, v8.39. **תקלה כאן משאירה את החלון בלי הבונוס**, כמו בשער.
     try { refBonus = flat(await redisPost(RU, RT, ["HGETALL", REF_BONUS])); } catch (e) {}
     try { promoStart = flat(await redisPost(RU, RT, ["HGETALL", PROMO360_START])); } catch (e) {}
@@ -1961,6 +2146,8 @@ JSON בלבד, בלי שום טקסט אחר:
     const glowFullNow = (ovr && ovr.glowFull) ? ovr.glowFull === "1" : (!!w.glowFull || srvFlags.includes("g"));
     const glowPaidNow = (ovr && ovr.glowPaid) ? ovr.glowPaid === "1" : !!w.glowPaid;
     const glowStartAt = glowStart[w.email] || "";
+    // המנוי יושב תחת הכתובת שבתוקף, כמו שהשער קורא אותו.
+    const subRec = parseSubRec(subs[pendingBySheetEmail[w.email] || w.email]);
     const state = decideAccess({
       startSunday: start ? new Date(start + "T00:00:00Z") : null,
       cancelled: !!w.cancelled,
@@ -1974,6 +2161,7 @@ JSON בלבד, בלי שום טקסט אחר:
       glowSolo: !!w.glowSolo,
       glowMonths: w.glowM,
       glowStart: glowStartAt,
+      subUntil: (subRec && subRec.paidUntil) || "",
       bonusMonths: refMonths,
       bonusDays: refDays,
       promoUntil,
@@ -2033,10 +2221,24 @@ JSON בלבד, בלי שום טקסט אחר:
         preStart: state.preStart,
         glowFullOpen: state.glowFullOpen,
         glowSource: state.glowSource,
+        subOn: !!state.subOn,
+        open360Base: !!state.open360Base,
         end360: state.end360,
         endGlow: state.endGlow,
       },
       glowOverride: (ovr && ovr.glow) ? { glow: ovr.glow, by: ovr.by || "" } : null,
+      // המנוי החודשי, כפי שהכרטיס מציג אותו. **בלי רשימת החיובים המלאה**, שאין לה מה לעשות במסך.
+      sub: subRec ? {
+        status: subStatus(subRec, today), plan: recPlan(subRec), paidUntil: subRec.paidUntil || "", lastCharge: subRec.lastCharge || "",
+        firstCharge: subRec.firstCharge || "", count: Number(subRec.count) || 0, cancelledAt: subRec.cancelledAt || "",
+        declinedAt: subRec.declinedAt || "", cancelSrc: subRec.cancelSrc || "", endedAt: subRec.endedAt || "",
+        nextCharge: recPlan(subRec) === "half" || !/^\d{4}-\d{2}-\d{2}$/.test(String(subRec.lastCharge || "")) ? "" : subAddMonth(subRec.lastCharge),
+        cancelledBy: subRec.cancelledBy || "", payEmail: subRec.payEmail || "", matched: subRec.matched || "",
+        photoKey: subPhotoKey(pendingBySheetEmail[w.email] || w.email, subRec, today),
+        // v9.08: חבילת חצי שנה שנקנתה בזמן שהוראת הקבע החודשית עוד רצה. הכפתור בכרטיס עוצר אותה.
+        orderOpen: recPlan(subRec) === "half" && !!subRec.recurringId && !subRec.orderStoppedAt,
+        orderStoppedAt: subRec.orderStoppedAt || "",
+      } : null,
       until,
       // מבצע בלאק נובמבר, v8.44.
       bf26: bf26 ? { paidAt: bf26.paidAt || "", order: bf26.order || "" } : null,
@@ -2052,7 +2254,10 @@ JSON בלבד, בלי שום טקסט אחר:
       untilBase: (ovr && ovr.until) || ((refMonths || refDays) ? sheetEnd : until),
       override: (ovr && ovr.until) ? { until: ovr.until, by: ovr.by || "", at: ovr.at || "" } : null,
       log: (ovr && Array.isArray(ovr.log)) ? ovr.log : [],
-      expired: !!until && today > until,
+      // **עד מתי היא באמת נכנסת**, כולל המנוי החודשי. `until` נשאר מה שהמשרד והגיליון אומרים,
+      // כי משם הוא נערך. v8.10.
+      accessUntil: (state.subOn && subRec && subRec.paidUntil > until) ? subRec.paidUntil : until,
+      expired: !!until && today > until && !state.subOn,
       needsGroup: !w.cancelled && !group && !solo && (start === thisWeek || start === nextWeek),
       // כפילות בגיליון. `dupRows` הוא כמה שורות נושאות את הכתובת שלה ו-`dupStarts`
       // מה כתוב בכל אחת, ו-`dupPhone` הוא הכתובות האחרות שיושבות על אותו טלפון.
@@ -2107,8 +2312,15 @@ JSON בלבד, בלי שום טקסט אחר:
       const photos = await mget(forAi.map((w) => `ai:photos:${aiEmail(w)}`));
       const days = await mget(forAi.map((w) => `ai:day:${aiEmail(w)}:${today}`));
       forAi.forEach((w, i) => { w.ai = { photos: parseInt(photos[i], 10) || 0, today: parseInt(days[i], 10) || 0 }; });
+      // ומנויה בתוקף: הצילומים של החודש הנוכחי, מאותו מונה ש-api/ai.js עוצר לפיו. v8.10.
+      const subbed = forAi.filter((w) => w.sub && w.sub.status !== "ended");
+      if (subbed.length) {
+        const sp = await mget(subbed.map((w) => w.sub.photoKey));
+        subbed.forEach((w, i) => { w.ai.subPhotos = parseInt(sp[i], 10) || 0; });
+      }
     } catch (e) { /* the line reads "not known", never zero */ }
   }
+  women.forEach((w) => { if (w.sub) delete w.sub.photoKey; });
 
   // The tile and the queue must say the same number. The tile used to add up only the women
   // the list itself holds, and the queue reads the pending hash straight, so a woman who
@@ -2165,7 +2377,7 @@ JSON בלבד, בלי שום טקסט אחר:
   // "שילמו ולא נרשמו", v8.50. קריאה בלבד, ותקלה מחזירה `null` ולא רשימה ריקה שנראית תקינה.
   let paidUnreg = null;
   if (RU && RT) { try { paidUnreg = await paidUnregistered((cmd) => redisPost(RU, RT, cmd)); } catch (e) { paidUnreg = null; } }
-  const listBody = { ok: true, today, version: ADMIN_VERSION, paidUnreg, owner: !!me.owner, me: me.name || "", headers: sheet.headers, skipped: sheet.skipped, sheetNewAppRows: sheet.sheetNewAppRows, rawHeaders: sheet.rawHeaders, aiLimits: { photos: PHOTO_LIMIT, day: DAILY_LIMIT }, women, notesTotal, notesOff, noEmail, source, rev };
+  const listBody = { ok: true, today, version: ADMIN_VERSION, paidUnreg, owner: !!me.owner, me: me.name || "", headers: sheet.headers, skipped: sheet.skipped, sheetNewAppRows: sheet.sheetNewAppRows, rawHeaders: sheet.rawHeaders, aiLimits: { photos: PHOTO_LIMIT, day: DAILY_LIMIT, subPhotos: SUB_PHOTO_LIMIT }, women, notesTotal, notesOff, noEmail, source, rev };
   return sendList(req, res, listBody);
 }
 

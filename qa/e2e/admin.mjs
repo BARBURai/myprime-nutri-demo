@@ -1313,6 +1313,124 @@ CHECKS.push({
   },
 });
 
+// **המנוי החודשי בכרטיס. v8.10.** שני הצדדים באותה הרצה: אישה עם מנוי מקבלת את השורה ואת
+// הכפתור, ואישה בלי מנוי אינה מקבלת כלום. **וביטול שנכשל אצל קארדקום נאמר כנכשל**, ולא
+// מוצג כמבוטל. קופסה שנעלמת תמיד נראית בדיוק כמו קופסה שאינה מרונדרת אף פעם.
+CHECKS.push({
+  name: "מנוי חודשי: השורה, הכפתור, וביטול שנכשל",
+  async run(browser, device) {
+    const SUB = { status: "active", paidUntil: "2026-11-16", lastCharge: "2026-10-12", firstCharge: "2026-09-12", count: 2, cancelledAt: "", cancelledBy: "", payEmail: "other@gmail.com", matched: "phone", nextCharge: "2026-11-12" };
+    const patch = (d) => { d.women[0].sub = SUB; d.women[0].ai = { photos: 70, today: 2, subPhotos: 4 }; d.aiLimits = { photos: 70, day: 30, subPhotos: 30 }; return d; };
+    const o = await open(browser, device, patch);
+    const alerts = [];
+    o.page.on("dialog", (dlg) => alerts.push(dlg.message()));
+    let payOk = false;
+    await o.ctx.route("**/api/**", (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      let b = {}; try { b = JSON.parse(route.request().postData() || "{}"); } catch (e) {}
+      if (!b.subCancel) return route.fallback();
+      o.posts.push(b);
+      return route.fulfill({ status: payOk ? 200 : 502, contentType: "application/json", body: JSON.stringify(payOk ? { ok: true, paidUntil: "2026-11-16", cancelledAt: "2026-10-12", saved: true } : { ok: false, error: "pay_failed" }) });
+    });
+    await o.page.locator('[data-open="lior5066@gmail.com"]').first().click();
+    await o.page.waitForTimeout(400);
+    const card = await o.page.locator(".card.open").innerText();
+    const btn = o.page.locator("[data-subcancel]");
+    const hasBtn = await btn.count();
+    // צילום לעין, רק כשמבקשים: QA_SHOT_DIR=<תיקייה>.
+    if (process.env.QA_SHOT_DIR) { await o.page.locator(".statebox", { hasText: "מנוי חודשי" }).first().scrollIntoViewIfNeeded().catch(() => {}); await o.page.screenshot({ path: process.env.QA_SHOT_DIR + "/admin-sub-" + (device.name === "טלפון" ? "phone" : "desktop") + ".png" }).catch(() => {}); }
+    await btn.first().click();
+    await o.page.waitForTimeout(500);
+    const failAlert = alerts.find((m) => m.includes("הביטול נכשל")) || "";
+    const btnAfterFail = await o.page.locator("[data-subcancel]").first().textContent();
+    payOk = true;
+    await o.page.locator("[data-subcancel]").first().click();
+    await o.page.waitForTimeout(500);
+    const okAlert = alerts.find((m) => m.includes("המנוי בוטל")) || "";
+    // ואישה בלי מנוי: אין קופסה ואין כפתור.
+    await o.page.goto(BASE, { waitUntil: "domcontentloaded" });
+    await o.page.waitForTimeout(600);
+    await o.page.locator('[data-open="ronit@test.com"]').first().click();
+    await o.page.waitForTimeout(400);
+    const other = await o.page.locator(".card.open").innerText();
+    await o.ctx.close();
+    const ok = card.includes("מנוי חודשי: פעיל · החיוב הבא ב-12.11.2026") && card.includes("4 מתוך 30") && card.includes("other@gmail.com")
+      && hasBtn === 1 && o.posts.filter((p) => p.subCancel === "lior5066@gmail.com").length === 2
+      && failAlert.includes("שום דבר לא בוטל") && btnAfterFail === "ביטול מנוי"
+      && okAlert.includes("16.11.2026") && alerts.some((m) => m.startsWith("לבטל את המנוי החודשי"))
+      && !other.includes("מנוי חודשי") && !o.errors.length;
+    return { ok, detail: `שורה ${card.includes("מנוי חודשי: פעיל · החיוב הבא ב-12.11.2026")} · צילומים ${card.includes("4 מתוך 30")} · כפתור ${hasBtn} · נכשל "${failAlert.slice(0, 40)}" · הצליח "${okAlert.slice(0, 30)}" · בלי מנוי ${!other.includes("מנוי חודשי")} · שגיאות ${o.errors[0] || "אין"}` };
+  },
+});
+
+// **v9.08: חבילת חצי שנה עם הוראה חודשית שנשארה פתוחה.** שני הצדדים: עם הוראה פתוחה יש
+// כפתור עצירה ולא כפתור ביטול, ואחרי שנעצרה אין כפתור ויש שורה.
+CHECKS.push({
+  name: "חבילת חצי שנה: עצירת ההוראה החודשית",
+  async run(browser, device) {
+    const SUB = { status: "active", plan: "half", paidUntil: "2027-06-18", lastCharge: "2026-12-03", count: 1, cancelledAt: "", payEmail: "", matched: "email", orderOpen: true, orderStoppedAt: "" };
+    const o = await open(browser, device, (d) => { d.women[0].sub = SUB; return d; });
+    const alerts = [];
+    o.page.on("dialog", (dlg) => alerts.push(dlg.message()));
+    await o.ctx.route("**/api/**", (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      let b = {}; try { b = JSON.parse(route.request().postData() || "{}"); } catch (e) {}
+      if (!b.subCancel) return route.fallback();
+      o.posts.push(b);
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, order: true, paidUntil: "2027-06-18", saved: true }) });
+    });
+    await o.page.locator('[data-open="lior5066@gmail.com"]').first().click();
+    await o.page.waitForTimeout(400);
+    const card = await o.page.locator(".card.open").innerText();
+    const nOrder = await o.page.locator(".card.open [data-suborder]").count();
+    const nCancel = await o.page.locator(".card.open [data-subcancel]").count();
+    if (nOrder) await o.page.locator(".card.open [data-suborder]").first().click();
+    await o.page.waitForTimeout(500);
+    await o.ctx.close();
+    const o2 = await open(browser, device, (d) => { d.women[0].sub = { ...SUB, orderOpen: false, orderStoppedAt: "2026-12-10" }; return d; });
+    await o2.page.locator('[data-open="lior5066@gmail.com"]').first().click();
+    await o2.page.waitForTimeout(400);
+    const card2 = await o2.page.locator(".card.open").innerText();
+    const nOrder2 = await o2.page.locator(".card.open [data-suborder]").count();
+    await o2.ctx.close();
+    const ok = card.includes("עדיין פתוחה") && nOrder === 1 && nCancel === 0
+      && alerts.some((m) => m.startsWith("לעצור את הוראת הקבע החודשית")) && alerts.some((m) => m.includes("ההוראה החודשית נעצרה") && m.includes("18.06.2027"))
+      && o.posts.filter((p) => p.subCancel === "lior5066@gmail.com").length === 1
+      && nOrder2 === 0 && card2.includes("הוראה חודשית נעצרה") && card2.includes("10.12.2026") && !o.errors.length && !o2.errors.length;
+    return { ok, detail: `פתוחה ${card.includes("עדיין פתוחה")} · כפתור עצירה ${nOrder} · ביטול ${nCancel} · חלוניות ${alerts.length} · אחרי ${nOrder2} / ${card2.includes("הוראה חודשית נעצרה")} · שגיאות ${o.errors[0] || o2.errors[0] || "אין"}` };
+  },
+});
+
+// **כפתור ההודעה אחרי ביטול. v8.14.** מופיע רק במנוי שבוטל, ומעתיק את הנוסח שרון אישר עם השם
+// ועם התאריך. ובמנוי פעיל הוא אינו קיים, כי שם היא עוד לא ביטלה.
+CHECKS.push({
+  name: "מנוי חודשי: הודעה אליה אחרי ביטול",
+  async run(browser, device) {
+    const SUB = { status: "cancelled", paidUntil: "2026-11-16", lastCharge: "2026-10-12", firstCharge: "2026-10-12", count: 1, cancelledAt: "2026-10-12", cancelledBy: "טלי", payEmail: "", matched: "email" };
+    const o = await open(browser, device, (d) => { d.women[0].sub = SUB; return d; });
+    await o.page.evaluate(() => { window.__copied = []; navigator.clipboard.writeText = (t) => { window.__copied.push(t); return Promise.resolve(); }; });
+    await o.page.locator('[data-open="lior5066@gmail.com"]').first().click();
+    await o.page.waitForTimeout(400);
+    const card = await o.page.locator(".card.open").innerText();
+    const btn = o.page.locator(".card.open button", { hasText: "העתקת הודעה אליה" });
+    const n = await btn.count();
+    const noCancel = await o.page.locator(".card.open [data-subcancel]").count();
+    if (n) await btn.first().click();
+    await o.page.waitForTimeout(300);
+    const copied = (await o.page.evaluate(() => window.__copied))[0] || "";
+    // ובמנוי פעיל אין כפתור כזה.
+    await o.ctx.close();
+    const o2 = await open(browser, device, (d) => { d.women[0].sub = { ...SUB, status: "active", cancelledAt: "", cancelledBy: "" }; return d; });
+    await o2.page.locator('[data-open="lior5066@gmail.com"]').first().click();
+    await o2.page.waitForTimeout(400);
+    const n2 = await o2.page.locator(".card.open button", { hasText: "העתקת הודעה אליה" }).count();
+    await o2.ctx.close();
+    const WANT = "היי אורלי 🌸\nהמנוי החודשי שלך בוטל, ולא יהיו חיובים נוספים.\nהגישה שלך לאפליקציה נשארת פתוחה עד 16.11.2026, ואפשר להמשיך להשתמש בה כרגיל עד אז.\nאם תרצי לחזור בהמשך, אנחנו כאן.\nצוות מיי פריים";
+    const ok = card.includes("מנוי חודשי: בוטל ב-12.10.2026 מהמסך, טלי · פתוח עד 16.11.2026") && n === 1 && noCancel === 0 && copied === WANT && n2 === 0 && !o.errors.length && !o2.errors.length;
+    return { ok, detail: `שורה ${card.includes("בוטל ב-12.10.2026 מהמסך, טלי · פתוח עד 16.11.2026")} · כפתור ${n} · ביטול ${noCancel} · הועתק ${copied === WANT ? "נכון" : JSON.stringify(copied.slice(0, 60))} · בפעיל ${n2} · שגיאות ${o.errors[0] || o2.errors[0] || "אין"}` };
+  },
+});
+
 // **חברה מביאה חברה בכרטיס. v8.41.** הקוד מוצג, חיפוש לפי קוד מוצא אותה, ושיוך ידני שולח
 // את המייל שלה ואת מה שהוקלד. ושני הצדדים: אישה שכבר הגיעה דרך חברה אינה מקבלת שדה שיוך,
 // ואישה שאינה בסמארט אינה מקבלת קופסה בכלל.

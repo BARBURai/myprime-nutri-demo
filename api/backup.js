@@ -71,7 +71,7 @@ async function isRegistered(email, RU, RT) {
 // הקופי של המייל, במקום אחד ובנפרד מהלוגיקה, כדי ששינוי נוסח לא ייגע בקוד.
 // **קול המערכת ולא קולה של ענת:** זו הודעה שהאפליקציה מחליטה עליה ואינה תוכן
 // שענת כתבה, ולכן בלי גוף ראשון, בלי אמוג'י ובלי חתימה בשמה. ראה סעיף 8.
-const MAIL_SUBJECT = "קוד הגיבוי שלך למיי פריים 360";
+const MAIL_SUBJECT = "קוד הגיבוי שלך למיי פריים";
 function mailHtml(code) {
   const safe = String(code).replace(/[<>&]/g, "");
   return `<div dir="rtl" style="font-family:Arial,Helvetica,sans-serif;font-size:16px;color:#3A2B30;line-height:1.7;max-width:520px">
