@@ -50,6 +50,7 @@ import { SUB_HASH, SUB_PLAN_TAG_IDS, SUB_CANCEL_TAG, SUB_DECLINE_TAG, SUB_UNTIL_
 import { fetchPayments } from "./_payments.js";
 import { loadTargets, summary as announceSummary, sendAll as announceSend, announceLock, ANNOUNCE_TAG, ANNOUNCE_LOG, isQuietDay as announceQuiet } from "./_announce.js";
 import { cleanEmail } from "./_email.js";
+import { endSync, END_SENT_KEY, MC_END_FIELD } from "./_endsync.js";
 
 async function redis(base, token, ...args) {
   const r = await fetch(`${base}/${args.map(encodeURIComponent).join("/")}`, {
@@ -142,7 +143,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "9.08";
+const ADMIN_VERSION = "9.09";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -915,6 +916,55 @@ export default async function handler(req, res) {
       }
       return res.status(200).json({ ok: true, ...out, gift });
     } catch (e) { return res.status(500).json({ ok: false, error: "watch_failed" }); }
+  }
+  // **השדה "סוף גישה" במניצ'ט. v9.09.** כל שעה מוורסל, ובמנהל ידנית (`?endsync`, תצוגה
+  // בלבד, ו-`&run=1` כותב). ראה `api/_endsync.js`. הרשימה נבנית באותו מסלול בדיוק של
+  // מסך הניהול, ולכן התאריך הוא אותו `until` שהכרטיס מציג. **בדב לא נכתב דבר**, כי לדב
+  // אותו מניצ'ט כמו לייצור (v8.02).
+  if (req.query.endsync !== undefined && !req.__endsync) {
+    const auth = req.headers.authorization || "";
+    const cron = !!process.env.CRON_SECRET && auth === `Bearer ${process.env.CRON_SECRET}`;
+    const owner = !!process.env.ADMIN_KEY && keyOf(req) === process.env.ADMIN_KEY;
+    if (!cron && !owner) return res.status(401).json({ ok: false, error: "unauthorized" });
+    if (!RU || !RT) return res.status(503).json({ ok: false, error: "no_store" });
+    const writeMc = !!process.env.MANYCHAT_TOKEN && process.env.VERCEL_ENV !== "preview";
+    // **מתג ב-Redis, `mc:endsync:on`.** עד שרון רואה כמה נשים ואיזה תאריכים ומאשר, הריצה
+    // השעתית רק סופרת ושומרת דוח ב-`mc:endsync:last`, ולא כותבת למניצ'ט.
+    let on = false;
+    try { on = (await redisPost(RU, RT, ["GET", "mc:endsync:on"])) === "1"; } catch (e) { on = false; }
+    const live = writeMc && (req.query.run === "1" ? owner : (cron && on));
+    try {
+      let body = null;
+      const fake = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { body = b; return this; }, setHeader() {}, end() {} };
+      await handler({ method: "GET", query: { key: process.env.ADMIN_KEY }, headers: {}, __endsync: true }, fake);
+      if (!body || !body.ok || !Array.isArray(body.women)) return res.status(502).json({ ok: false, error: "list_failed" });
+      let sent = await redisPost(RU, RT, ["HGETALL", END_SENT_KEY]) || {};
+      if (Array.isArray(sent)) { const flat = sent; sent = {}; for (let i = 0; i < flat.length; i += 2) sent[flat[i]] = flat[i + 1]; }
+      mcPace = 150;
+      let out;
+      try {
+        out = await endSync({
+          women: body.women, today: body.today, sent, live,
+          cap: Math.min(300, Math.max(1, parseInt(req.query.cap, 10) || 150)),
+          find: async (phone) => {
+            const f = await mc(`/fb/subscriber/findByCustomField?field_id=${MC_WA_PHONE_FIELD}&field_value=${encodeURIComponent(phone)}`);
+            if (f.off || !f.ok) return { ok: false };
+            const d = f.j && f.j.data;
+            const sub = Array.isArray(d) ? d[0] : d;
+            return { ok: true, id: sub && sub.id ? sub.id : "" };
+          },
+          write: async (id, date) => {
+            const w = await mc("/fb/subscriber/setCustomField", { subscriber_id: id, field_id: MC_END_FIELD, field_value: date });
+            return !!w.ok;
+          },
+        });
+      } finally { mcPace = 0; }
+      const pairs = Object.entries(out.store || {}).flat();
+      if (pairs.length) await redisPost(RU, RT, ["HSET", END_SENT_KEY, ...pairs]);
+      const { store, ...report } = out;
+      try { await redisPost(RU, RT, ["SET", "mc:endsync:last", JSON.stringify({ at: new Date().toISOString(), live, ...report }), "EX", "604800"]); } catch (e) {}
+      return res.status(200).json({ ok: true, live, ...report });
+    } catch (e) { return res.status(500).json({ ok: false, error: "endsync_failed" }); }
   }
   // הסריקה היומית שמורידה את התגית כשהמנוי הסתיים. מוורסל בלבד.
   if (req.query.subsweep !== undefined) {
