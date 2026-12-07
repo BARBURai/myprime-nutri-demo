@@ -316,10 +316,14 @@ const CHECKS = [
       }
       // 1. עשרה ימים לפני: כרטיס, בלי מסך מלא. הקשה פותחת, ✕ סוגר.
       {
-        const { context, page, errors } = await openApp(browser, device, { day: 60, accessExtra: { cont: { track: "smart", end: endIn(10) } } });
+        // v9.12: המונים נשלחים ב-sendBeacon. כאן הם נאספים ולא יוצאים.
+        const catchEv = (c) => c.addInitScript(() => { window.__ev = []; navigator.sendBeacon = (u, b) => { if (String(u).includes("contev")) window.__ev.push(b); return true; }; });
+        const evs = async (page) => (await page.evaluate(() => Promise.all(window.__ev.map((b) => b.text())))).map((t) => JSON.parse(t).ev);
+        const { context, page, errors } = await openApp(browser, device, { day: 60, accessExtra: { cont: { track: "smart", end: endIn(10) } }, beforeLoad: catchEv });
         await noFast(page);
         let l = await look(page);
         if (l.card !== 1 || l.alt || l.win) bad.push(`10 ימים: ${JSON.stringify(l)}`);
+        if ((await evs(page)).join() !== "card") bad.push(`מונה הכרטיס: ${(await evs(page)).join()}`);
         await page.locator('[data-tut="contcard"]').click(); await page.waitForTimeout(300);
         l = await look(page);
         if (l.alt !== 1) bad.push("הקשה על הכרטיס לא פתחה את המסך");
@@ -331,6 +335,11 @@ const CHECKS = [
         const half = await page.locator('[data-cont="pay-half"]').getAttribute("href").catch(() => "");
         if (!/\/half-299\?/.test(half || "")) bad.push(`קישור חצי שנה: ${half}`);
         if (!(await page.locator("text=הדרך שלך רק מתחילה").count())) bad.push("אין כותרת הגרסה בלי מספרים");
+        await page.evaluate(() => document.addEventListener("click", (e) => e.preventDefault(), true));
+        await page.locator('[data-cont="pay-half"]').click(); await page.locator('[data-cont="pay-monthly"]').click(); await page.locator('[data-cont="wa"]').click();
+        await page.waitForTimeout(200);
+        const got = (await evs(page)).join();
+        if (got !== "card,open_card,half,monthly,wa") bad.push(`המונים: ${got}`);
         await page.locator("text=✕ סגירה").click(); await page.waitForTimeout(300);
         if ((await look(page)).alt) bad.push("✕ לא סגר");
         if (errors.length) bad.push("שגיאה: " + errors[0]);

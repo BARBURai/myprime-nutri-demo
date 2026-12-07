@@ -51,6 +51,7 @@ import { fetchPayments } from "./_payments.js";
 import { loadTargets, summary as announceSummary, sendAll as announceSend, announceLock, ANNOUNCE_TAG, ANNOUNCE_LOG, isQuietDay as announceQuiet } from "./_announce.js";
 import { cleanEmail } from "./_email.js";
 import { endSync, END_SENT_KEY, MC_END_FIELD, contPushTargets, CONT_END_KEY } from "./_endsync.js";
+import { validEv as contValidEv, recordEv as contRecord, contStats } from "./_contev.js";
 
 async function redis(base, token, ...args) {
   const r = await fetch(`${base}/${args.map(encodeURIComponent).join("/")}`, {
@@ -58,6 +59,13 @@ async function redis(base, token, ...args) {
   });
   if (!r.ok) throw new Error("redis " + r.status);
   return (await r.json()).result;
+}
+
+// pipeline של Upstash: כמה פקודות בפנייה אחת. v9.12, למוני מסלולי ההמשך.
+async function redisPipe(base, token, cmds) {
+  const r = await fetch(`${base}/pipeline`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(cmds.map((c) => c.map(String))) });
+  if (!r.ok) throw new Error("redis " + r.status);
+  return r.json();
 }
 
 async function redisPost(base, token, cmd) {
@@ -143,7 +151,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "9.11";
+const ADMIN_VERSION = "9.12";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -813,6 +821,16 @@ export default async function handler(req, res) {
       return res.status(out.status).json(out.json);
     } catch (e) { return res.status(500).json({ ok: false, error: "store_failed" }); }
   }
+  // **מוני מסלולי ההמשך, v9.12.** האפליקציה שולחת מייל וסוג פעולה, ופתוח בלי מפתח כמו
+  // `?subself`. נשמר רק מי עשתה מה ביום, ומה שיוצא מהשרת הוא מספרים בלבד (`?contstats`).
+  if (req.query.contev !== undefined) {
+    if (req.method !== "POST") return res.status(405).json({ ok: false });
+    const v = contValidEv(req.body);
+    if (!v) return res.status(400).json({ ok: false, error: "bad_event" });
+    if (!RU || !RT) return res.status(503).json({ ok: false, error: "no_store" });
+    try { await contRecord((cmds) => redisPipe(RU, RT, cmds), v, israelDay(0)); return res.status(200).json({ ok: true }); }
+    catch (e) { return res.status(502).json({ ok: false, error: "store_failed" }); }
+  }
   // **הפסקת המנוי מתוך האפליקציה. v8.99.** פתוח בלי מפתח, כי האפליקציה היא ששולחת, ולכן
   // **מותר רק ממכשיר שרשום תחת המייל שלה** (`devices:<email>`, שהשער כותב בכל כניסה).
   // גוף: { email, device, attempt }. ראה `selfCancel` ב-`api/_sub.js`.
@@ -1109,6 +1127,13 @@ export default async function handler(req, res) {
   const reportKey = process.env.REPORT_KEY || "";
   if (req.method === "GET" && req.query.tracks !== undefined && reportKey && key.length === reportKey.length && key === reportKey) {
     return sendTracks(res, RU, RT, String(req.query.tracks) === "360");
+  }
+  // v9.12: המונים של מסלולי ההמשך לדשבורד, באותו מפתח דוח. גם בכותרת `x-report-key`.
+  const repKey = key || String((req.headers || {})["x-report-key"] || "").trim();
+  if (req.method === "GET" && req.query.contstats !== undefined && reportKey && repKey.length === reportKey.length && repKey === reportKey) {
+    if (!RU || !RT) return res.status(503).json({ ok: false, error: "no_store" });
+    try { return res.status(200).json(await contStats((cmds) => redisPipe(RU, RT, cmds), israelDay(0))); }
+    catch (e) { return res.status(502).json({ ok: false, error: "read_failed" }); }
   }
   const me = await whoIs(key, RU, RT);
   if (!me.ok) return res.status(401).json({ ok: false, error: "unauthorized" });
