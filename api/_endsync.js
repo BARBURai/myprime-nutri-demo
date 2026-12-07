@@ -31,6 +31,8 @@ export function noonIL(ymd) {
   return `${ymd}T12:00:00${m ? m[1] : "+"}${h}:00`;
 }
 export const END_SENT_KEY = "mc:endsent";
+// התגית במניצ'ט שמסמנת אישה באפליקציה החדשה. v9.13
+export const APP_TAG = "אפליקציה תזונה";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -55,7 +57,7 @@ export function endTargets(women, today) {
 
 // `sent`: מה שכבר נכתב, טלפון לערך. ערך של אישה שלא נמצאה הוא "nf:<תאריך>".
 // `find(phone)` מחזיר { ok, id } (id ריק כשלא נמצאה). `write(id, date)` מחזיר true כשנשמר.
-export async function endSync({ women, today, sent, find, write, cap = 150, live = true }) {
+export async function endSync({ women, today, sent, find, write, tagApp, cap = 150, live = true }) {
   const targets = endTargets(women, today);
   const phones = Object.keys(targets);
   const changed = phones.filter((p) => {
@@ -68,7 +70,7 @@ export async function endSync({ women, today, sent, find, write, cap = 150, live
     if (fa !== fb) return fa ? -1 : 1;
     return fa ? (A < B ? -1 : A > B ? 1 : 0) : (A > B ? -1 : A < B ? 1 : 0);
   });
-  const out = { targets: phones.length, changed: changed.length, written: 0, notFound: 0, failed: 0, left: 0, store: {}, sample: [] };
+  const out = { targets: phones.length, changed: changed.length, written: 0, notFound: 0, failed: 0, tagged: 0, tagFailed: 0, left: 0, store: {}, sample: [] };
   if (!live) {
     out.left = changed.length;
     out.sample = changed.slice(0, 5).map((p) => ({ phone: p.slice(0, 6) + "…", until: targets[p] }));
@@ -84,6 +86,13 @@ export async function endSync({ women, today, sent, find, write, cap = 150, live
     let ok = false;
     try { ok = await write(f.id, noonIL(targets[p])); } catch (e) { ok = false; }
     if (ok) { out.written++; out.store[p] = targets[p]; } else out.failed++;
+    // v9.13: כל מי שנכתבת היא מהאפליקציה החדשה, ואוטומציית ההודעה של שבוע אחרון בוחרת נוסח
+    // לפי התגית APP_TAG. חסרה לה: מוסיפים. תקלה כאן אינה נוגעת בתאריך שנכתב.
+    if (ok && tagApp && f.tags && !f.tags.includes(APP_TAG)) {
+      let t = false;
+      try { t = await tagApp(f.id); } catch (e) { t = false; }
+      if (t) out.tagged++; else out.tagFailed++;
+    }
   }
   return out;
 }
