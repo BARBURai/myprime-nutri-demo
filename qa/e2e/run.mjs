@@ -118,7 +118,7 @@ async function addFromQty(page) {
   }
 }
 
-async function openApp(browser, device, { day = 10, startDate: fixedStart = null, seed = {}, neverAskedNotify = false, glow = false, glowFull = false, product = "360", clock = null, replies = null, aiAnswer = null, catalog = null, ilFood = null, accessExtra = null, beforeLoad = null } = {}) {
+async function openApp(browser, device, { day = 10, startDate: fixedStart = null, seed = {}, neverAskedNotify = false, glow = false, glowFull = false, product = "360", clock = null, replies = null, aiAnswer = null, catalog = null, ilFood = null, accessExtra = null, beforeLoad = null, path = "" } = {}) {
   // `day` is the convenient form and is fine wherever the day of the week does not matter.
   // Pass `startDate` instead when it does, and build it with sundayWeeksAgo.
   const startDate = fixedStart || startForDay(day);
@@ -161,7 +161,7 @@ async function openApp(browser, device, { day = 10, startDate: fixedStart = null
   lastPage = page;
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e.message || e)));
-  await page.goto(BASE, { waitUntil: "domcontentloaded" });
+  await page.goto(BASE + path, { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(2600); // the splash holds for 2s
   // The central plus button carries two endless CSS animations, so it never stops moving
   // and a normal click waits for it for ever. Motion is not what this layer tests.
@@ -302,6 +302,18 @@ const CHECKS = [
         alt: await page.locator('[data-cont="alt"]').count(),
         ended: await page.locator('[data-cont="ended"]').count(),
       });
+      // v9.11: הקשה על התראת היום האחרון (`/?offer=1`) פותחת את ההצעה גם למי שכבר ראתה אותה,
+      // והכתובת מתנקה. ובלי offer=1 מי שכבר ראתה אינה מקבלת אותה שוב.
+      for (const withOffer of [true, false]) {
+        const { context, page } = await openApp(browser, device, { day: 60, path: withOffer ? "?offer=1" : "", accessExtra: { cont: { track: "smart", end: endIn(1) } }, beforeLoad: (c) => c.addInitScript((e) => { localStorage.setItem("mp_cont_offer_seen_v1", e); }, endIn(1)) });
+        await noFast(page); await page.waitForTimeout(400);
+        const l = await look(page);
+        const shown = !!(l.alt || l.win);
+        if (withOffer && !shown) bad.push("offer=1 לא פתח את ההצעה");
+        if (!withOffer && shown) bad.push("בלי offer=1 ההצעה קפצה שוב למי שכבר ראתה");
+        if (withOffer && /offer=1/.test(page.url())) bad.push("offer=1 נשאר בכתובת");
+        await context.close();
+      }
       // 1. עשרה ימים לפני: כרטיס, בלי מסך מלא. הקשה פותחת, ✕ סוגר.
       {
         const { context, page, errors } = await openApp(browser, device, { day: 60, accessExtra: { cont: { track: "smart", end: endIn(10) } } });

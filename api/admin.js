@@ -50,7 +50,7 @@ import { SUB_HASH, SUB_PLAN_TAG_IDS, SUB_CANCEL_TAG, SUB_DECLINE_TAG, SUB_UNTIL_
 import { fetchPayments } from "./_payments.js";
 import { loadTargets, summary as announceSummary, sendAll as announceSend, announceLock, ANNOUNCE_TAG, ANNOUNCE_LOG, isQuietDay as announceQuiet } from "./_announce.js";
 import { cleanEmail } from "./_email.js";
-import { endSync, END_SENT_KEY, MC_END_FIELD } from "./_endsync.js";
+import { endSync, END_SENT_KEY, MC_END_FIELD, contPushTargets, CONT_END_KEY } from "./_endsync.js";
 
 async function redis(base, token, ...args) {
   const r = await fetch(`${base}/${args.map(encodeURIComponent).join("/")}`, {
@@ -143,7 +143,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "9.10";
+const ADMIN_VERSION = "9.11";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -938,6 +938,19 @@ export default async function handler(req, res) {
       const fake = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { body = b; return this; }, setHeader() {}, end() {} };
       await handler({ method: "GET", query: { key: process.env.ADMIN_KEY }, headers: {}, __endsync: true }, fake);
       if (!body || !body.ok || !Array.isArray(body.women)) return res.status(502).json({ ok: false, error: "list_failed" });
+      // v9.11: יום הגישה האחרון לכל מי שזכאית להתראת מסלולי ההמשך, לשימוש `api/notify.js`.
+      // **בלי קשר למתג של מניצ'ט**, כי זו רשומה אצלנו בלבד. נבנית בצד ומוחלפת ב-RENAME, כדי
+      // שמי שקנתה מנוי בינתיים תצא מהרשימה. תקלה כאן אינה עוצרת את הכתיבה למניצ'ט.
+      try {
+        const cp = Object.entries(contPushTargets(body.women, body.today)).flat();
+        if (cp.length) {
+          await redisPost(RU, RT, ["DEL", CONT_END_KEY + ":new"]);
+          await redisPost(RU, RT, ["HSET", CONT_END_KEY + ":new", ...cp]);
+          await redisPost(RU, RT, ["RENAME", CONT_END_KEY + ":new", CONT_END_KEY]);
+        } else {
+          await redisPost(RU, RT, ["DEL", CONT_END_KEY]);
+        }
+      } catch (e) {}
       let sent = await redisPost(RU, RT, ["HGETALL", END_SENT_KEY]) || {};
       if (Array.isArray(sent)) { const flat = sent; sent = {}; for (let i = 0; i < flat.length; i += 2) sent[flat[i]] = flat[i + 1]; }
       mcPace = 150;

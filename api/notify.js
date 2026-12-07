@@ -23,6 +23,7 @@ import webpush from "web-push";
 import { isQuietDay, isErev, isErevYomTov, wasYomTov, erevHour } from "./_hebcal.js";
 import { whoKey, WHO_TTL } from "./_pushaudit.js";
 import { SUB_HASH, subOpen, parseRec as parseSubRec } from "./_sub.js";
+import { CONT_END_KEY, contPushDay } from "./_endsync.js";
 
 async function redisCmd(base, token, cmd) {
   const r = await fetch(base, {
@@ -121,6 +122,7 @@ export default async function handler(req, res) {
   const secretOk = process.env.NOTIFY_SECRET && req.query && req.query.secret === process.env.NOTIFY_SECRET;
   if (!cronOk && !secretOk) return res.status(401).json({ ok: false, reason: "unauthorized" });
 
+  if (req.query && req.query.kind === "cont") return contPush(req, res);
   const force = req.query && (req.query.force === "1" || req.query.force === "true");
   const morning = !!(req.query && req.query.kind === "morning");
   // Manual runs are for seeing the message on your own phone. Left unset, everyone gets it.
@@ -422,4 +424,111 @@ export default async function handler(req, res) {
   }
 
   return res.status(200).json({ ok: true, kind: morning ? "morning" : "evening", hours: morning ? null : serve, sent, pruned, failed, quiet, total: entries.length });
+}
+
+// ===== התראת מסלולי ההמשך, ביום החול האחרון של הגישה. v9.11 =====
+//
+// רון, 07.12.2026: "זה צריך להיות משהו שגורם ללחיצה". הנוסח שאושר, בלי חתימה של ענת כי היא
+// לא כתבה אותו (CLAUDE.md סעיף 8), ובלי מחיר, שמחכה לה בתוך האפליקציה. **ההקשה פותחת את מסך
+// ההצעה** (`/?offer=1`), ולא רק את המסך הראשי.
+//
+// **מי:** יום הגישה האחרון שלה ב-`push:contend` (נכתב בכל שעה מ-`?endsync`, ראה
+// `api/_endsync.js`), והיום הוא היום שבו ההתראה יוצאת לפיו (`contPushDay`): היום האחרון, ואם
+// הוא שבת או חג, היום הקודם. **לא למנויה, לא בהקפאה, ופעם אחת לכל תאריך סוף**
+// (`push:cont:done`, מייל לתאריך). רשימה שלא נקראה: לא נשלח כלום, כי זו התראת מכירה ולא
+// תזכורת שהיא צריכה.
+//
+// **מתי:** cron של וורסל `5 10 * * *`, כלומר 12:05 בחורף ו-13:05 בקיץ, וחלון של 12:00 עד 14:59.
+export const CONT_TITLE = "עשית דרך מדהימה 💜";
+export const CONT_BODY = "ההטבה למסיימות התוכנית מחכה לך באפליקציה";
+const CONT_DONE_KEY = "push:cont:done";
+
+async function contPush(req, res) {
+  const force = req.query.force === "1" || req.query.force === "true";
+  const only = String(req.query.only || "").trim().toLowerCase();
+  const h = jerusalemHour();
+  const cday = israelDay(0);
+  if (!force && (h < 12 || h > 14)) return res.status(200).json({ ok: true, skipped: "outside 12:00-14:59 Jerusalem" });
+  if (isQuietDay(cday)) return res.status(200).json({ ok: true, skipped: "quiet day" });
+  const RU = process.env.UPSTASH_REDIS_REST_URL;
+  const RT = process.env.UPSTASH_REDIS_REST_TOKEN;
+  const PUB = process.env.VAPID_PUBLIC;
+  const PRIV = process.env.VAPID_PRIVATE;
+  if (!RU || !RT || !PUB || !PRIV) return res.status(200).json({ ok: false, reason: "not_configured" });
+  if (!force) {
+    try {
+      const claimed = await redisCmd(RU, RT, ["SET", `push:sent:cont:${cday}`, "1", "NX", "EX", "172800"]);
+      if (claimed !== "OK") return res.status(200).json({ ok: true, skipped: "already sent cday (cont)" });
+    } catch (e) { /* a Redis hiccup: the once-per-woman mark below still prevents doubles */ }
+  }
+  const asMap = (raw) => {
+    const o = {};
+    if (Array.isArray(raw)) { for (let i = 0; i < raw.length; i += 2) o[raw[i]] = raw[i + 1]; }
+    else if (raw && typeof raw === "object") Object.assign(o, raw);
+    return o;
+  };
+  let ends, subsRaw, done;
+  try {
+    ends = asMap(await redisCmd(RU, RT, ["HGETALL", CONT_END_KEY]));
+    subsRaw = await redisCmd(RU, RT, ["HGETALL", "push:subs"]);
+    done = asMap(await redisCmd(RU, RT, ["HGETALL", CONT_DONE_KEY]));
+  } catch (e) { return res.status(200).json({ ok: false, reason: "read_failed" }); }
+  // מנויה שקנתה מאז הריצה השעתית האחרונה: נבדקת שוב כאן, לפני השליחה.
+  const subbed = new Set();
+  try {
+    const flat = asMap(await redisCmd(RU, RT, ["HGETALL", SUB_HASH]));
+    Object.keys(flat).forEach((em) => { if (subOpen(parseSubRec(flat[em]), cday)) subbed.add(em.toLowerCase()); });
+  } catch (e) { return res.status(200).json({ ok: false, reason: "read_failed" }); }
+
+  const payload = JSON.stringify({ title: CONT_TITLE, body: CONT_BODY, url: "/?offer=1", tag: "cont-offer" });
+  const subs = asMap(subsRaw);
+  const outbox = [];
+  const due = new Set();
+  for (const endpoint of Object.keys(subs)) {
+    let rec;
+    try { rec = JSON.parse(subs[endpoint]); } catch (e) { continue; }
+    const email = String((rec && rec.email) || "").trim().toLowerCase();
+    if (!rec || !rec.sub || !email) continue;
+    if (only && email !== only) continue;
+    const until = ends[email];
+    if (!until) continue;
+    if (!force && contPushDay(until, isQuietDay) !== cday) continue;
+    if (subbed.has(email)) continue;
+    if (!force && done[email] === until) continue;
+    due.add(email);
+    outbox.push({ endpoint, sub: rec.sub, payload, email, until });
+  }
+  webpush.setVapidDetails(process.env.VAPID_SUBJECT || "mailto:hello@myprime.co.il", PUB, PRIV);
+  const TIMEOUT = Number(process.env.PUSH_TIMEOUT_MS) || 10000;
+  let sent = 0, failed = 0;
+  const got = {};
+  const dead = [];
+  for (let i = 0; i < outbox.length; i += 25) {
+    const batch = outbox.slice(i, i + 25);
+    const rs = await Promise.allSettled(batch.map((x) => {
+      let t;
+      const guard = new Promise((_, rej) => { t = setTimeout(() => rej(new Error("push timeout")), TIMEOUT); });
+      return Promise.race([webpush.sendNotification(x.sub, x.payload, { timeout: TIMEOUT }), guard]).finally(() => clearTimeout(t));
+    }));
+    rs.forEach((r, j) => {
+      const x = batch[j];
+      if (r.status === "fulfilled") { sent++; got[x.email] = x.until; return; }
+      const code = r.reason && r.reason.statusCode;
+      if (code === 404 || code === 410) dead.push(x.endpoint); else failed++;
+    });
+  }
+  // פעם אחת לכל תאריך סוף, ורק למי שהגיעה אליה לפחות במכשיר אחד. ריצה ידנית לטלפון אחד אינה נרשמת.
+  const pairs = Object.entries(got).flat();
+  if (pairs.length && !only) { try { await redisCmd(RU, RT, ["HSET", CONT_DONE_KEY, ...pairs]); } catch (e) {} }
+  for (let i = 0; i < dead.length; i += 100) {
+    try { await redisCmd(RU, RT, ["HDEL", "push:subs", ...dead.slice(i, i + 100)]); } catch (e) {}
+  }
+  const stamp = { women: due.size, reached: Object.keys(got).length, sent, failed, pruned: dead.length, at: israelClock() };
+  if (!only) {
+    try {
+      await redisCmd(RU, RT, ["HSET", `push:log:${cday}`, "cont", JSON.stringify(stamp)]);
+      await redisCmd(RU, RT, ["EXPIRE", `push:log:${cday}`, 1209600]);
+    } catch (e) {}
+  }
+  return res.status(200).json({ ok: true, kind: "cont", ...stamp });
 }

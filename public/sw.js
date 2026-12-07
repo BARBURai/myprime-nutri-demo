@@ -43,7 +43,9 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
       for (const client of list) {
-        if ("focus" in client) return client.focus();
+        // v9.11: האפליקציה כבר פתוחה, ולכן הכתובת לא משתנה. היא מקבלת הודעה עם הכתובת
+        // שההתראה ביקשה, ומסך ההצעה של מסלולי ההמשך נפתח לפיה.
+        if ("focus" in client) { try { client.postMessage({ type: "notif-url", url: target }); } catch (e) {} return client.focus(); }
       }
       if (self.clients.openWindow) return self.clients.openWindow(target);
     })
