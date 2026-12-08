@@ -737,9 +737,7 @@ console.log("\nv9.08: חיוב באמצע ביטול, חבילה עם הוראה
   await handleCharge({ ...GOOD, email: "reg@x.com", product: "half-299", rowId: "hh1", chargedAt: "2026-12-07", paidUntil: "2027-06-07" }, h, NOW);
   check("v9.17: חבילה ראשונה אינה נוגעת בשדות", !h.st.fields);
   await handleCharge({ ...GOOD, email: "reg@x.com", product: "half-299", rowId: "hh2", chargedAt: "2027-05-20", paidUntil: "2027-11-20" }, h, NOW);
-  check("v9.17: חבילה שנייה כותבת את הסוף המוארך", JSON.stringify(h.st.fields) === JSON.stringify([["972541234567", { until: "07.12.2027" }]]), JSON.stringify(h.st.fields));
-  await handleCharge({ ...GOOD, email: "reg@x.com", product: "half-299", rowId: "hh3", chargedAt: "2028-01-10", paidUntil: "2028-07-10" }, h, NOW);
-  check("v9.17: חבילה אחרי שהקודמת נגמרה: דף התשלום כותב, ואנחנו לא", h.st.fields.length === 1);
+  check("v9.17: חבילה שנייה אינה נוגעת בשדות. דף התשלום הוא המקור היחיד", !h.st.fields, JSON.stringify(h.st.fields));
 }
 
 console.log(`\n${pass} עברו, ${fail} נכשלו\n`);

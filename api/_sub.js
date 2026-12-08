@@ -303,9 +303,9 @@ export async function handleCharge(body, deps, nowIso) {
       if (t !== "off") { try { await deps.log(who.email, { field: "sub_renew", res: t, by: "מערכת" }); } catch (e) {} }
       if (t === "failed" || t === "not_found") notes.push("חידוש אחרי ביטול: תגיות המנוי במניצ'ט לא עודכנו (" + (t === "not_found" ? "לא נמצאה לפי הטלפון" : "מניצ'ט לא ענה") + "), ולכן לא יצאה הודעת ההפעלה.");
     }
-    // v9.17: החיוב הבא, רק כשזה החיוב האחרון בזמן. וחבילה שנייה שהוארכה מסוף הקודמת: הסוף החדש.
+    // v9.17: החיוב הבא, רק כשזה החיוב האחרון בזמן. "מנוי - גישה עד" בקנייה נכתב בדף התשלום
+    // בלבד, גם בחבילה שנייה (הוא מחשב בעצמו את ההארכה מסוף הקודמת). החלטת רון: מקור אחד.
     if (recPlan(rec) === "monthly" && next && c.chargedAt === rec.lastCharge) await syncFields(who.email, rec, { next: ilDate(next) }, deps);
-    else if (recPlan(rec) === "half" && planOf(c.product) === "half" && prev && rec.paidUntil !== c.paidUntil && rec.paidUntil > (prev.paidUntil || "")) await syncFields(who.email, rec, { until: ilDate(rec.paidUntil) }, deps);
     try { await deps.bump(); } catch (e) {}
   }
   const name = [c.first, c.last].filter(Boolean).join(" ") || "(בלי שם)";
