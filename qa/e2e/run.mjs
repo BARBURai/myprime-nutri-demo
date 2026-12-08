@@ -432,7 +432,41 @@ const CHECKS = [
         if (!(await page.locator(`text=הגישה שלך לאפליקציה הסתיימה ב-${dmy(endIn(-4))}`).count())) bad.push("אחרי הסוף עם מנוי: התאריך אינו של סוף המנוי עם השנה");
         await context.close();
       }
-      return { ok: bad.length === 0, detail: bad.join(" · ") || "10 ימים: כרטיס, מסך בהקשה וקישורי תשלום · 5 ימים: מסך מלא עם מספרים, פעם אחת · 20 ימים, מנויה ובלי cont: כלום · אחרי הסוף: ההצעה, ובלי cont הנוסח הישן · חזרה סוגרת, אחסון חסום לא חוזר · תאריך הסיום לפי המנוי ועם שנה" };
+      // 8. v9.14: חבילת חצי שנה לקראת הסוף. כרטיס חידוש מ-14 יום, מסך החידוש פעם אחת מ-7,
+      // ותאריך סוף החבילה. גם כשאין לה cont. ו-20 יום לפני, או מנוי חודשי, כלום.
+      {
+        const half = (n) => ({ sub: { until: endIn(n), plan: "half" } });
+        let { context, page, errors } = await openApp(browser, device, { day: 60, accessExtra: { cont: { track: "smart", end: endIn(-100) }, ...half(10) } });
+        await noFast(page);
+        let l = await look(page);
+        const ct = await page.locator('[data-tut="contcard"]').innerText().catch(() => "");
+        if (l.card !== 1 || !/רוצה להמשיך ליהנות מהאפליקציה\?/.test(ct) || !/לחידוש בלחיצה/.test(ct)) bad.push(`חבילה 10 ימים: ${JSON.stringify(l)} ${ct}`);
+        if (await page.locator('[data-cont="renew"]').count()) bad.push("חבילה 10 ימים: המסך קפץ");
+        await page.locator('[data-tut="contcard"]').click(); await page.waitForTimeout(300);
+        if (!(await page.locator('[data-cont="renew"]').count())) bad.push("חבילה: הקשה לא פתחה את מסך החידוש");
+        if (errors.length) bad.push("שגיאה: " + errors[0]);
+        await context.close();
+        ({ context, page, errors } = await openApp(browser, device, { day: 60, accessExtra: half(5) }));
+        await noFast(page);
+        const dmy = (y) => y.slice(8, 10) + "." + y.slice(5, 7) + "." + y.slice(0, 4);
+        if (!(await page.locator('[data-cont="renew"]').count())) bad.push("חבילה 5 ימים: מסך החידוש לא קפץ");
+        for (const t of ["בואי לא נעצור עכשיו 💜", `הגישה שלך פתוחה עד ${dmy(endIn(5))}`, "היומן, האימונים וההרגלים שבנית מחכים לך גם בחודשים הבאים.", "בחירה אחת, וממשיכות בלי הפסקה.", "כן, אני ממשיכה לחצי שנה"]) {
+          if (!(await page.locator(`text=${t}`).count())) bad.push(`מסך החידוש בלי: ${t}`);
+        }
+        await page.locator("text=אחר כך").click(); await page.waitForTimeout(300);
+        await page.reload({ waitUntil: "domcontentloaded" }); await page.waitForTimeout(2600); await noFast(page);
+        if (await page.locator('[data-cont="renew"]').count()) bad.push("חבילה: מסך החידוש חזר אחרי טעינה");
+        if (errors.length) bad.push("שגיאה: " + errors[0]);
+        await context.close();
+        for (const [label, extra] of [["חבילה 20 ימים", half(20)], ["מנוי חודשי 5 ימים", { sub: { until: endIn(5), plan: "monthly" } }]]) {
+          ({ context, page } = await openApp(browser, device, { day: 60, accessExtra: extra }));
+          await noFast(page);
+          l = await look(page);
+          if (l.card || (await page.locator('[data-cont="renew"]').count())) bad.push(`${label}: ${JSON.stringify(l)}`);
+          await context.close();
+        }
+      }
+      return { ok: bad.length === 0, detail: bad.join(" · ") || "10 ימים: כרטיס, מסך בהקשה וקישורי תשלום · 5 ימים: מסך מלא עם מספרים, פעם אחת · 20 ימים, מנויה ובלי cont: כלום · אחרי הסוף: ההצעה, ובלי cont הנוסח הישן · חזרה סוגרת, אחסון חסום לא חוזר · תאריך הסיום לפי המנוי ועם שנה · חבילת חצי שנה: כרטיס חידוש, מסך פעם אחת, וחודשי כלום" };
     },
   },
   {

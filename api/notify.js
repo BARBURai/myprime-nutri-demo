@@ -22,7 +22,7 @@
 import webpush from "web-push";
 import { isQuietDay, isErev, isErevYomTov, wasYomTov, erevHour } from "./_hebcal.js";
 import { whoKey, WHO_TTL } from "./_pushaudit.js";
-import { SUB_HASH, subOpen, parseRec as parseSubRec } from "./_sub.js";
+import { SUB_HASH, subOpen, recPlan, parseRec as parseSubRec } from "./_sub.js";
 import { CONT_END_KEY, contPushDay } from "./_endsync.js";
 
 async function redisCmd(base, token, cmd) {
@@ -442,6 +442,16 @@ export default async function handler(req, res) {
 export const CONT_TITLE = "עשית דרך מדהימה 💜";
 export const CONT_BODY = "ההטבה למסיימות התוכנית מחכה לך באפליקציה";
 const CONT_DONE_KEY = "push:cont:done";
+// v9.14, החלטת רון: גם מי שיש לה חבילת חצי שנה מקבלת התראה ביום החול האחרון שלה, עם נוסח
+// משלה ואותה הקשה למסך ההצעה. החבילה אינה מתחדשת מעצמה. "מחר" נכון רק כשהיום האחרון הוא
+// שבת או חג; ביום האחרון עצמו "היום", ובחג של יומיים התאריך.
+export const RENEW_TITLE = "ההרגלים שבנית מחכים לך 💜";
+export function renewBody(until, cday) {
+  const p = (n) => String(n).padStart(2, "0");
+  const next = new Date(Date.parse(cday + "T12:00:00Z") + 86400000).toISOString().slice(0, 10);
+  const when = until === cday ? "היום" : until === next ? "מחר" : `ב-${until.slice(8, 10)}.${until.slice(5, 7)}`;
+  return `הגישה שלך מסתיימת ${when}. חידוש בלחיצה אחת באפליקציה`;
+}
 
 async function contPush(req, res) {
   const force = req.query.force === "1" || req.query.force === "true";
@@ -475,9 +485,15 @@ async function contPush(req, res) {
   } catch (e) { return res.status(200).json({ ok: false, reason: "read_failed" }); }
   // מנויה שקנתה מאז הריצה השעתית האחרונה: נבדקת שוב כאן, לפני השליחה.
   const subbed = new Set();
+  const halfEnds = {};
   try {
     const flat = asMap(await redisCmd(RU, RT, ["HGETALL", SUB_HASH]));
-    Object.keys(flat).forEach((em) => { if (subOpen(parseSubRec(flat[em]), cday)) subbed.add(em.toLowerCase()); });
+    Object.keys(flat).forEach((em) => {
+      const r = parseSubRec(flat[em]);
+      if (!subOpen(r, cday)) return;
+      subbed.add(em.toLowerCase());
+      if (recPlan(r) === "half") halfEnds[em.toLowerCase()] = r.paidUntil;
+    });
   } catch (e) { return res.status(200).json({ ok: false, reason: "read_failed" }); }
 
   const payload = JSON.stringify({ title: CONT_TITLE, body: CONT_BODY, url: "/?offer=1", tag: "cont-offer" });
@@ -490,13 +506,15 @@ async function contPush(req, res) {
     const email = String((rec && rec.email) || "").trim().toLowerCase();
     if (!rec || !rec.sub || !email) continue;
     if (only && email !== only) continue;
-    const until = ends[email];
+    const renew = !!halfEnds[email];
+    const until = renew ? halfEnds[email] : ends[email];
     if (!until) continue;
     if (!force && contPushDay(until, isQuietDay) !== cday) continue;
-    if (subbed.has(email)) continue;
+    if (!renew && subbed.has(email)) continue;
     if (!force && done[email] === until) continue;
     due.add(email);
-    outbox.push({ endpoint, sub: rec.sub, payload, email, until });
+    const body = renew ? JSON.stringify({ title: RENEW_TITLE, body: renewBody(until, cday), url: "/?offer=1", tag: "cont-offer" }) : payload;
+    outbox.push({ endpoint, sub: rec.sub, payload: body, email, until });
   }
   webpush.setVapidDetails(process.env.VAPID_SUBJECT || "mailto:hello@myprime.co.il", PUB, PRIV);
   const TIMEOUT = Number(process.env.PUSH_TIMEOUT_MS) || 10000;

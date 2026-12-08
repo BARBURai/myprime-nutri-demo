@@ -186,10 +186,19 @@ export function applyCharge(prev, c, nowIso) {
   if (rows.includes(c.rowId)) return { rec: prev, dup: true };
   rows.unshift(c.rowId);
   rec.rows = rows.slice(0, ROWS_KEEP);
-  rec.paidUntil = (rec.paidUntil && rec.paidUntil > c.paidUntil) ? rec.paidUntil : c.paidUntil;
+  const plan = planOf(c.product);
+  // v9.14, החלטת רון: חבילת חצי שנה שנקנתה לפני שהקודמת נגמרה מתחילה מסוף הקודמת, ולא
+  // מיום הקנייה. דף התשלום שולח יום קנייה ועוד שישה חודשים ואינו יודע על החבילה הקיימת,
+  // ובלי זה הימים שנשארו לה הלכו לאיבוד. רק חבילה על חבילה, ורק כשהקודמת עוד פתוחה.
+  let incoming = c.paidUntil;
+  if (plan === "half" && recPlan(rec) === "half" && DATE_RE.test(String(rec.paidUntil || "")) && rec.paidUntil >= c.chargedAt) {
+    let d = rec.paidUntil;
+    for (let i = 0; i < 6; i++) d = addMonthIso(d);
+    if (d > incoming) incoming = d;
+  }
+  rec.paidUntil = (rec.paidUntil && rec.paidUntil > incoming) ? rec.paidUntil : incoming;
   // **המסלול הוא של החיוב האחרון בזמן.** מי שעברה מחודשי לחבילה, או להפך, מוצגת לפי מה
   // ששילמה לאחרונה. חיוב ישן שמגיע באיחור אינו מחליף את המסלול.
-  const plan = planOf(c.product);
   if (!rec.lastCharge || c.chargedAt >= rec.lastCharge) rec.plan = plan;
   rec.lastCharge = (rec.lastCharge && rec.lastCharge > c.chargedAt) ? rec.lastCharge : c.chargedAt;
   if (!rec.firstCharge || c.chargedAt < rec.firstCharge) rec.firstCharge = c.chargedAt;
@@ -199,7 +208,7 @@ export function applyCharge(prev, c, nowIso) {
   if (c.recurringId) rec.recurringId = c.recurringId;
   if (c.product) rec.product = c.product;
   const hist = Array.isArray(rec.hist) ? rec.hist.slice() : [];
-  hist.unshift({ at: c.chargedAt, until: c.paidUntil, amount: c.amount, n: c.paymentNum, row: c.rowId, plan });
+  hist.unshift({ at: c.chargedAt, until: incoming, amount: c.amount, n: c.paymentNum, row: c.rowId, plan });
   rec.hist = hist.slice(0, HIST_KEEP);
   // חיוב שמגיע אחרי שהמנוי הסתיים פותח אותו מחדש, ואז התגית צריכה לחזור.
   if (rec.endedAt && rec.paidUntil >= c.chargedAt) delete rec.endedAt;

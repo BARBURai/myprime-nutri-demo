@@ -672,5 +672,28 @@ console.log("\nv9.08: חיוב באמצע ביטול, חבילה עם הוראה
   check("חיוב ראשון: כתיבה אחת, ו-tagged בפנים", hsets === 1 && JSON.parse(dt.st.hash[SUB_HASH]["reg@x.com"]).tagged === true, String(hsets));
 }
 
+{
+  // v9.14: חבילת חצי שנה לפני שהקודמת נגמרה מתחילה מסוף הקודמת
+  const H1 = parseCharge({ ...GOOD, product: "half-299", rowId: "h1", chargedAt: "2026-12-07", paidUntil: "2027-06-07" }).c;
+  const h1 = applyCharge(null, H1, NOW).rec;
+  check("חבילה ראשונה: התאריך מדף התשלום", h1.paidUntil === "2027-06-07");
+  const H2 = parseCharge({ ...GOOD, product: "half-299", rowId: "h2", chargedAt: "2027-05-20", paidUntil: "2027-11-20" }).c;
+  const h2 = applyCharge(h1, H2, NOW).rec;
+  check("חבילה שנייה לפני הסוף: מסוף הקודמת ועוד שישה חודשים", h2.paidUntil === "2027-12-07", h2.paidUntil);
+  check("וההיסטוריה רושמת את התאריך המוארך", h2.hist[0].until === "2027-12-07");
+  const H3 = parseCharge({ ...GOOD, product: "half-299", rowId: "h3", chargedAt: "2027-06-07", paidUntil: "2027-12-07" }).c;
+  check("ביום האחרון עצמו: עדיין מסוף הקודמת", applyCharge(h1, H3, NOW).rec.paidUntil === "2027-12-07");
+  const H4 = parseCharge({ ...GOOD, product: "half-299", rowId: "h4", chargedAt: "2027-06-20", paidUntil: "2027-12-20" }).c;
+  check("אחרי שהקודמת נגמרה: מיום הקנייה, כמו קודם", applyCharge(h1, H4, NOW).rec.paidUntil === "2027-12-20");
+  const M1 = parseCharge({ ...GOOD, rowId: "m1", chargedAt: "2026-12-01", paidUntil: "2027-01-16" }).c;
+  const m1 = applyCharge(null, M1, NOW).rec;
+  const H5 = parseCharge({ ...GOOD, product: "half-299", rowId: "h5", chargedAt: "2026-12-10", paidUntil: "2027-06-10" }).c;
+  check("חבילה על מנוי חודשי: לא משתנה, מיום הקנייה", applyCharge(m1, H5, NOW).rec.paidUntil === "2027-06-10");
+  const M2 = parseCharge({ ...GOOD, rowId: "m2", chargedAt: "2027-01-01", paidUntil: "2027-02-16" }).c;
+  check("חיוב חודשי על חבילה פתוחה: לא מאריך שישה חודשים", applyCharge(h1, M2, NOW).rec.paidUntil === "2027-06-07");
+  const h2b = applyCharge(h2, H2, NOW);
+  check("אותה קנייה פעמיים: לא מאריכה פעם שנייה", h2b.dup && h2b.rec.paidUntil === "2027-12-07");
+}
+
 console.log(`\n${pass} עברו, ${fail} נכשלו\n`);
 process.exit(fail ? 1 : 0);
