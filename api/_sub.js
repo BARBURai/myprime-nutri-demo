@@ -31,6 +31,12 @@ export const SUB_PLAN_TAG_IDS = [SUB_TAG_ID, SUB_TAG_HALF_ID];
 export const SUB_CANCEL_TAG = "מנוי חודשי - בוטל";
 export const SUB_DECLINE_TAG = "מנוי חודשי - חיוב נכשל";
 export const SUB_UNTIL_FIELD = "מנוי - גישה עד";
+// v9.17, רון: "מנוי - חיוב הבא" נכתב בדף התשלום רק בקנייה הראשונה ומתיישן. מעכשיו השרת
+// כותב אותו בכל חיוב חודשי ומרוקן אותו בביטול ובחיוב שנכשל, כי אז אין חיוב הבא.
+// ו"מנוי - גישה עד" מקבל את הסוף החדש בחבילה שנייה (v9.14). ריקון הוא `null`: נבדק ב-08.12
+// על איש הקשר של רון, ומחרוזת ריקה נדחית ב-"Invalid field value".
+export const SUB_NEXT_FIELD_ID = 15223636;
+export const SUB_UNTIL_FIELD_ID = 15223524;
 // כמה מזהי חיוב נשמרים כדי לזהות חיוב שהגיע פעמיים. חמש שנים של חיובים חודשיים.
 const ROWS_KEEP = 60;
 const HIST_KEEP = 24;
@@ -186,10 +192,19 @@ export function applyCharge(prev, c, nowIso) {
   if (rows.includes(c.rowId)) return { rec: prev, dup: true };
   rows.unshift(c.rowId);
   rec.rows = rows.slice(0, ROWS_KEEP);
-  rec.paidUntil = (rec.paidUntil && rec.paidUntil > c.paidUntil) ? rec.paidUntil : c.paidUntil;
+  const plan = planOf(c.product);
+  // v9.14, החלטת רון: חבילת חצי שנה שנקנתה לפני שהקודמת נגמרה מתחילה מסוף הקודמת, ולא
+  // מיום הקנייה. דף התשלום שולח יום קנייה ועוד שישה חודשים ואינו יודע על החבילה הקיימת,
+  // ובלי זה הימים שנשארו לה הלכו לאיבוד. רק חבילה על חבילה, ורק כשהקודמת עוד פתוחה.
+  let incoming = c.paidUntil;
+  if (plan === "half" && recPlan(rec) === "half" && DATE_RE.test(String(rec.paidUntil || "")) && rec.paidUntil >= c.chargedAt) {
+    let d = rec.paidUntil;
+    for (let i = 0; i < 6; i++) d = addMonthIso(d);
+    if (d > incoming) incoming = d;
+  }
+  rec.paidUntil = (rec.paidUntil && rec.paidUntil > incoming) ? rec.paidUntil : incoming;
   // **המסלול הוא של החיוב האחרון בזמן.** מי שעברה מחודשי לחבילה, או להפך, מוצגת לפי מה
   // ששילמה לאחרונה. חיוב ישן שמגיע באיחור אינו מחליף את המסלול.
-  const plan = planOf(c.product);
   if (!rec.lastCharge || c.chargedAt >= rec.lastCharge) rec.plan = plan;
   rec.lastCharge = (rec.lastCharge && rec.lastCharge > c.chargedAt) ? rec.lastCharge : c.chargedAt;
   if (!rec.firstCharge || c.chargedAt < rec.firstCharge) rec.firstCharge = c.chargedAt;
@@ -199,7 +214,7 @@ export function applyCharge(prev, c, nowIso) {
   if (c.recurringId) rec.recurringId = c.recurringId;
   if (c.product) rec.product = c.product;
   const hist = Array.isArray(rec.hist) ? rec.hist.slice() : [];
-  hist.unshift({ at: c.chargedAt, until: c.paidUntil, amount: c.amount, n: c.paymentNum, row: c.rowId, plan });
+  hist.unshift({ at: c.chargedAt, until: incoming, amount: c.amount, n: c.paymentNum, row: c.rowId, plan });
   rec.hist = hist.slice(0, HIST_KEEP);
   // חיוב שמגיע אחרי שהמנוי הסתיים פותח אותו מחדש, ואז התגית צריכה לחזור.
   if (rec.endedAt && rec.paidUntil >= c.chargedAt) delete rec.endedAt;
@@ -288,6 +303,9 @@ export async function handleCharge(body, deps, nowIso) {
       if (t !== "off") { try { await deps.log(who.email, { field: "sub_renew", res: t, by: "מערכת" }); } catch (e) {} }
       if (t === "failed" || t === "not_found") notes.push("חידוש אחרי ביטול: תגיות המנוי במניצ'ט לא עודכנו (" + (t === "not_found" ? "לא נמצאה לפי הטלפון" : "מניצ'ט לא ענה") + "), ולכן לא יצאה הודעת ההפעלה.");
     }
+    // v9.17: החיוב הבא, רק כשזה החיוב האחרון בזמן. "מנוי - גישה עד" בקנייה נכתב בדף התשלום
+    // בלבד, גם בחבילה שנייה (הוא מחשב בעצמו את ההארכה מסוף הקודמת). החלטת רון: מקור אחד.
+    if (recPlan(rec) === "monthly" && next && c.chargedAt === rec.lastCharge) await syncFields(who.email, rec, { next: ilDate(next) }, deps);
     try { await deps.bump(); } catch (e) {}
   }
   const name = [c.first, c.last].filter(Boolean).join(" ") || "(בלי שם)";
@@ -419,6 +437,8 @@ export async function cancelSub({ email, by, src }, deps, nowIso, today) {
   }
   try { await deps.log(em, { field: "sub_cancel", to: rec.paidUntil, src: srcK, ...(src === "app" ? { by: "היא עצמה" } : {}) }); } catch (e) {}
   if (tellHer) await tellCancel(em, rec, "cancel", deps, nowIso);
+  // v9.17: אחרי ביטול אין חיוב הבא.
+  await syncFields(em, rec, { next: null }, deps);
   try { await deps.bump(); } catch (e) {}
   return { status: 200, json: { ok: true, already: !!j.already, paidUntil: rec.paidUntil, cancelledAt: rec.cancelledAt, saved: true } };
 }
@@ -445,6 +465,20 @@ async function tellCancel(email, rec, kind, deps, nowIso) {
   const what = kind === "cancel" ? SUB_CANCEL_TAG : SUB_DECLINE_TAG;
   const why = t === "not_found" ? "לא נמצאה במניצ'ט לפי הטלפון " + (rec.phone || "(אין)") : "מניצ'ט לא ענה";
   try { await deps.mail(`מנוי: התגית "${what}" לא נוספה`, `<p>${esc(email)}: ${esc(why)}, ולכן היא לא קיבלה את ההודעה בוואטסאפ. אפשר לשלוח לה ביד מהכרטיס במסך הניהול.</p>`); } catch (e) {}
+  return t;
+}
+
+// v9.17. deps.fields(phone, { next, until }) מחזיר "ok" | "not_found" | "failed" | "off".
+// `next: null` מרוקן. **לעולם אינו משנה את התשובה**, ותקלה שולחת מייל לרון.
+async function syncFields(email, rec, f, deps) {
+  if (!deps.fields || rec.matched === "none") return "off";
+  let t = "failed";
+  try { t = await deps.fields(rec.phone, f); } catch (e) {}
+  if (t === "failed" || t === "not_found") {
+    const what = Object.keys(f).map((k) => k === "next" ? "מנוי - חיוב הבא" : "מנוי - גישה עד").join(" ו");
+    const why = t === "not_found" ? "לא נמצאה במניצ'ט לפי הטלפון " + (rec.phone || "(אין)") : "מניצ'ט לא ענה";
+    try { await deps.mail(`מנוי: השדה "${what}" לא עודכן`, `<p>${esc(email)}: ${esc(why)}. הגישה שלה לא נפגעה. אפשר לעדכן ביד במניצ'ט.</p>`); } catch (e) {}
+  }
   return t;
 }
 
@@ -526,6 +560,8 @@ export async function handleEvent(body, deps, nowIso, today) {
   if (rec.matched !== "none") {
     try { await deps.log(em, e.kind === "cancelled" ? { field: "sub_cancel", to: rec.paidUntil, src: "cardcom", by: "קארדקום" } : { field: "sub_decline", to: rec.paidUntil }); } catch (err) {}
     if (tell) await tellCancel(em, rec, e.kind === "cancelled" ? "cancel" : "decline", deps, nowIso);
+    // v9.17: ביטול או חיוב שנכשל, ואין חיוב הבא. חיוב שיעבור בהמשך כותב אותו שוב.
+    await syncFields(em, rec, { next: null }, deps);
     try { await deps.bump(); } catch (err) {}
   }
   return { status: 200, json: { ok: true, email: em, paidUntil: rec.paidUntil, told: tell } };

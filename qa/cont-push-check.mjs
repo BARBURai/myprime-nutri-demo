@@ -26,7 +26,7 @@ globalThis.Date = class extends RealDate {
 };
 
 const { contPushTargets, contPushDay, CONT_END_KEY } = await import("../api/_endsync.js");
-const { default: handler, CONT_TITLE, CONT_BODY } = await import("../api/notify.js");
+const { default: handler, CONT_TITLE, CONT_BODY, RENEW_TITLE, renewBody } = await import("../api/notify.js");
 const { isQuietDay } = await import("../api/_hebcal.js");
 
 ok(CONT_TITLE === "עשית דרך מדהימה 💜", "הכותרת שאושרה");
@@ -120,6 +120,23 @@ ok(code === 401, "בלי הרשאה: 401");
 reset(); H["push:subs"] = { "https://push.test/1": subRec("a@x.com", 1) };
 b = await call();
 ok(b.ok && sentTo.length === 0, "בלי רשימת תאריכים לא נשלח כלום");
+
+// v9.14: סוף חבילת חצי שנה
+ok(RENEW_TITLE === "ההרגלים שבנית מחכים לך 💜", "כותרת החידוש שאושרה");
+ok(renewBody("2027-06-07", "2027-06-07") === "הגישה שלך מסתיימת היום. חידוש בלחיצה אחת באפליקציה", "ביום האחרון: היום");
+ok(renewBody("2027-06-12", "2027-06-11") === "הגישה שלך מסתיימת מחר. חידוש בלחיצה אחת באפליקציה", "סוף בשבת, נשלח בשישי: מחר");
+ok(renewBody("2027-06-13", "2027-06-11") === "הגישה שלך מסתיימת ב-13.06. חידוש בלחיצה אחת באפליקציה", "חג של יומיים: התאריך");
+reset(); seed();
+H["admin:subs"] = { "c@x.com": JSON.stringify({ paidUntil: "2027-01-20" }), "h@x.com": JSON.stringify({ plan: "half", paidUntil: "2026-12-09" }), "k@x.com": JSON.stringify({ plan: "half", paidUntil: "2027-03-01" }) };
+H["push:subs"]["https://push.test/5"] = subRec("h@x.com", 5);
+H["push:subs"]["https://push.test/6"] = subRec("k@x.com", 6);
+H[CONT_END_KEY]["k@x.com"] = "2026-12-09";
+b = await call();
+ok(sentTo.sort().join() === "https://push.test/1,https://push.test/5", "חבילה שנגמרת היום מקבלת, וחבילה שרצה לא: " + sentTo.join());
+const pr = payloads.find((x) => x.title === RENEW_TITLE);
+ok(pr && pr.body === "הגישה שלך מסתיימת היום. חידוש בלחיצה אחת באפליקציה" && pr.url === "/?offer=1", "נוסח החידוש והקשה שפותחת את ההצעה");
+ok(payloads.find((x) => x.title === CONT_TITLE), "ומסיימת התוכנית ממשיכה לקבל את הנוסח שלה");
+ok(H["push:cont:done"]["h@x.com"] === "2026-12-09", "החידוש נרשם, פעם אחת לתאריך");
 
 // vercel.json
 const { readFileSync } = await import("node:fs");

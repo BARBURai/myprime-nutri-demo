@@ -55,6 +55,7 @@ function run(cmd, a, ...rest) {
   if (cmd === "ZRANGE" || cmd === "ZREVRANGE" || cmd === "KEYS" || cmd === "SMEMBERS") return [];
   return 0;
 }
+let mcTags = false;
 globalThis.fetch = async (url, opts) => {
   const u = String(url);
   if (u.startsWith("https://sheet.test")) return { ok: true, text: async () => CSV };
@@ -66,7 +67,8 @@ globalThis.fetch = async (url, opts) => {
     if (path.startsWith("/fb/subscriber/findByCustomField")) {
       const v = new URL("https://x" + path).searchParams.get("field_value");
       if (v === "972500000005") return { ok: true, status: 200, json: async () => ({ status: "success", data: [] }) };
-      return { ok: true, status: 200, json: async () => ({ status: "success", data: [{ id: "sub" + v.slice(-1) }] }) };
+      const tags = mcTags ? (v.endsWith("1") ? [{ name: "אפליקציה תזונה" }] : [{ name: "אחרת" }]) : undefined;
+      return { ok: true, status: 200, json: async () => ({ status: "success", data: [{ id: "sub" + v.slice(-1), tags }] }) };
     }
     return { ok: true, status: 200, json: async () => ({ status: "success" }) };
   }
@@ -190,5 +192,24 @@ ok(capped.sample[0].until === "2026-12-08", "גם בתצוגה: הקרובה ר�
 const vj = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
 ok(vj.crons.some((c) => c.path === "/api/admin?endsync" && /^\d+ \* \* \* \*$/.test(c.schedule)), "משימה מתוזמנת בכל שעה");
 
+// 13. v9.13: התגית "אפליקציה תזונה" נוספת למי שחסרה לה, ורק לה
+const adds = () => mcLog.filter((c) => c.path === "/fb/subscriber/addTagByName");
+ok(!mcLog.some((c) => c.path === "/fb/subscriber/addTagByName"), "כשמניצ'ט לא מחזיר תגיות: לא מוסיפים");
+mcTags = true;
+await adminHandler({ method: "POST", query: { key: KEY }, headers: {}, body: { email: "a@x.com", by: "טלי", until: "2027-07-01" } }, mkRes());
+await adminHandler({ method: "POST", query: { key: KEY }, headers: {}, body: { email: "b@x.com", by: "טלי", until: "2027-07-02" } }, mkRes());
+mcLog = [];
+r = await cron();
+ok(r.body.written === 2 && adds().length === 1 && adds()[0].body.subscriber_id === "sub2" && adds()[0].body.tag_name === "אפליקציה תזונה", "חסרה לה: נוספת. יש לה: לא");
+ok(r.body.tagged === 1 && r.body.tagFailed === 0, "בדוח: נוספה אחת");
+mcLog = [];
+r = await cron();
+ok(adds().length === 0, "בלי שינוי בתאריך: לא נוגעים בתגית");
+const tf = await endSync({ women: [{ phone: "9", newApp: true, start: "x", until: "2027-01-05" }], today: "2026-12-07", sent: {}, find: async () => ({ ok: true, id: "z", tags: [] }), write: async () => true, tagApp: async () => { throw new Error("x"); } });
+ok(tf.written === 1 && tf.store["9"] === "2027-01-05" && tf.tagFailed === 1, "תקלה בתגית אינה נוגעת בתאריך שנכתב");
+const nw = await endSync({ women: [{ phone: "9", newApp: true, start: "x", until: "2027-01-05" }], today: "2026-12-07", sent: {}, find: async () => ({ ok: true, id: "z", tags: [] }), write: async () => false, tagApp: async () => true });
+ok(nw.tagged === 0, "כתיבה שנכשלה: לא מוסיפים תגית");
+mcTags = false;
+delete process.env.VERCEL_ENV;
 console.log(`\n${pass} עברו, ${fail} נכשלו`);
 process.exit(fail ? 1 : 0);
