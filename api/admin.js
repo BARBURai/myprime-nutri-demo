@@ -46,7 +46,7 @@ async function histBuy(body, product, rp) {
 import { giftEvent, giftRetry, GIFT_TAG, GIFT_DATE_FIELD } from "./_gift.js";
 import { addDaysYmd } from "./_product.js";
 import { addMonthsYmd } from "./_product.js";
-import { SUB_HASH, SUB_PLAN_TAG_IDS, SUB_CANCEL_TAG, SUB_DECLINE_TAG, SUB_UNTIL_FIELD, handleEvent as subEvent, SUB_PHOTO_LIMIT, secretOk as subSecretOk, handleCharge as subCharge, sweep as subSweep, cancelSub, selfCancel, addMonthIso as subAddMonth, payRecurringUrl, parseRec as parseSubRec, subStatus, subPhotoKey, recPlan } from "./_sub.js";
+import { SUB_HASH, SUB_PLAN_TAG_IDS, SUB_CANCEL_TAG, SUB_DECLINE_TAG, SUB_UNTIL_FIELD, SUB_NEXT_FIELD_ID, SUB_UNTIL_FIELD_ID, handleEvent as subEvent, SUB_PHOTO_LIMIT, secretOk as subSecretOk, handleCharge as subCharge, sweep as subSweep, cancelSub, selfCancel, addMonthIso as subAddMonth, payRecurringUrl, parseRec as parseSubRec, subStatus, subPhotoKey, recPlan } from "./_sub.js";
 import { fetchPayments } from "./_payments.js";
 import { loadTargets, summary as announceSummary, sendAll as announceSend, announceLock, ANNOUNCE_TAG, ANNOUNCE_LOG, isQuietDay as announceQuiet } from "./_announce.js";
 import { cleanEmail } from "./_email.js";
@@ -151,7 +151,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "9.16";
+const ADMIN_VERSION = "9.17";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -633,6 +633,19 @@ function subDeps(RU, RT, by) {
         await mc("/fb/subscriber/removeTagByName", { subscriber_id: sub.id, tag_name });
         const a = await mc("/fb/subscriber/addTagByName", { subscriber_id: sub.id, tag_name });
         return a.ok ? "ok" : "failed";
+      } catch (e) { return "failed"; }
+    },
+    // v9.17: "מנוי - חיוב הבא" ו"מנוי - גישה עד". null מרוקן.
+    fields: async (phone, f) => {
+      if (!process.env.MANYCHAT_TOKEN) return "off";
+      let sub;
+      try { sub = await mcFind(phone); } catch (e) { return "failed"; }
+      if (!sub) return "not_found";
+      try {
+        let ok = true;
+        if ("next" in f) { const r = await mc("/fb/subscriber/setCustomField", { subscriber_id: sub.id, field_id: SUB_NEXT_FIELD_ID, field_value: f.next || null }); if (!r.ok) ok = false; }
+        if ("until" in f) { const r = await mc("/fb/subscriber/setCustomField", { subscriber_id: sub.id, field_id: SUB_UNTIL_FIELD_ID, field_value: f.until }); if (!r.ok) ok = false; }
+        return ok ? "ok" : "failed";
       } catch (e) { return "failed"; }
     },
     // v9.05: חידוש אחרי ביטול. "בוטל" יורדת, ותגית המסלול יורדת ונוספת מחדש כדי שהודעת

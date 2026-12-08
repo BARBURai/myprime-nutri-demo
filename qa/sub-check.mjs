@@ -101,6 +101,7 @@ function fakeDeps(opt = {}) {
     tag: async (phone, on) => { st.tags.push([phone, on]); return opt.tag || "ok"; },
     notify: async (phone, kind, until) => { st.notes = st.notes || []; st.notes.push([phone, kind, until]); return opt.notify || "ok"; },
     reactivate: async (phone, plan) => { st.renew = st.renew || []; st.renew.push([phone, plan]); return opt.renew || "ok"; },
+    fields: async (phone, f) => { st.fields = st.fields || []; st.fields.push([phone, f]); return opt.fields || "ok"; },
     mail: async (s, h) => { st.mails.push(s); },
     log: async (em, e) => { st.logs.push([em, e.field]); },
     bump: async () => { st.bumps++; },
@@ -693,6 +694,52 @@ console.log("\nv9.08: חיוב באמצע ביטול, חבילה עם הוראה
   check("חיוב חודשי על חבילה פתוחה: לא מאריך שישה חודשים", applyCharge(h1, M2, NOW).rec.paidUntil === "2027-06-07");
   const h2b = applyCharge(h2, H2, NOW);
   check("אותה קנייה פעמיים: לא מאריכה פעם שנייה", h2b.dup && h2b.rec.paidUntil === "2027-12-07");
+}
+
+{
+  // v9.17: "מנוי - חיוב הבא" בכל חיוב חודשי, ריקון בביטול ובחיוב שנכשל, וסוף חדש בחבילה שנייה
+  let f = fakeDeps();
+  await handleCharge({ ...GOOD, email: "reg@x.com", chargedAt: "2026-12-08", paidUntil: "2027-01-23", rowId: "n1" }, f, NOW);
+  check("v9.17: חיוב חודשי כותב חיוב הבא, יום החיוב ועוד חודש", JSON.stringify(f.st.fields) === JSON.stringify([["972541234567", { next: "08.01.2027" }]]), JSON.stringify(f.st.fields));
+  await handleCharge({ ...GOOD, email: "reg@x.com", chargedAt: "2027-01-08", paidUntil: "2027-02-23", rowId: "n2" }, f, NOW);
+  check("v9.17: והחיוב השני מעדכן אותו", f.st.fields.length === 2 && f.st.fields[1][1].next === "08.02.2027", JSON.stringify(f.st.fields));
+  await handleCharge({ ...GOOD, email: "reg@x.com", chargedAt: "2026-12-20", paidUntil: "2027-02-04", rowId: "n0" }, f, NOW);
+  check("v9.17: חיוב ישן שמגיע באיחור אינו כותב", f.st.fields.length === 2);
+  await handleCharge({ ...GOOD, email: "reg@x.com", chargedAt: "2027-01-08", paidUntil: "2027-02-23", rowId: "n2" }, f, NOW);
+  check("v9.17: אותו חיוב פעמיים אינו כותב שוב", f.st.fields.length === 2);
+  const g = fakeDeps();
+  await handleCharge({ ...GOOD, email: "nobody@x.com", phone: "0599999999", rowId: "n3" }, g, NOW);
+  check("v9.17: מי שאינה אצלנו: לא נוגעים במניצ'ט", !g.st.fields);
+  // ביטול מהמסך
+  const c = fakeDeps();
+  await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "c1" }, c, NOW);
+  await cancelSub({ email: "reg@x.com", by: "טלי" }, c, NOW, "2026-10-20");
+  check("v9.17: ביטול מרוקן את חיוב הבא", c.st.fields.length === 2 && c.st.fields[1][1].next === null, JSON.stringify(c.st.fields));
+  // ביטול שנכשל בדף התשלום: לא נוגעים
+  const c2 = fakeDeps({ pay: { status: 502, json: { ok: false } } });
+  await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "c2" }, c2, NOW);
+  await cancelSub({ email: "reg@x.com", by: "טלי" }, c2, NOW, "2026-10-20");
+  check("v9.17: ביטול שנכשל אינו מרוקן", c2.st.fields.length === 1);
+  // ביטול ושנכשל מקארדקום
+  for (const ev of ["cancelled", "declined"]) {
+    const e = fakeDeps();
+    await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "e-" + ev, recurringId: 555 }, e, NOW);
+    await handleEvent({ event: ev, email: "reg@x.com", recurringId: "555" }, e, NOW, "2026-10-20");
+    check("v9.17: " + ev + " מקארדקום מרוקן את חיוב הבא", e.st.fields.length === 2 && e.st.fields[1][1].next === null, JSON.stringify(e.st.fields));
+  }
+  // תקלה במניצ'ט: החיוב נשמר, ומייל לרון
+  const bad = fakeDeps({ fields: "failed" });
+  r = await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "b1" }, bad, NOW);
+  check("v9.17: תקלה במניצ'ט אינה מכשילה את החיוב", r.status === 200 && !!bad.st.hash[SUB_HASH]["reg@x.com"]);
+  check("v9.17: ורון מקבל מייל", bad.st.mails.some((m) => m.includes("מנוי - חיוב הבא")), JSON.stringify(bad.st.mails));
+  // חבילה: ראשונה אינה כותבת (דף התשלום כותב), שנייה שהוארכה כותבת את הסוף החדש
+  const h = fakeDeps();
+  await handleCharge({ ...GOOD, email: "reg@x.com", product: "half-299", rowId: "hh1", chargedAt: "2026-12-07", paidUntil: "2027-06-07" }, h, NOW);
+  check("v9.17: חבילה ראשונה אינה נוגעת בשדות", !h.st.fields);
+  await handleCharge({ ...GOOD, email: "reg@x.com", product: "half-299", rowId: "hh2", chargedAt: "2027-05-20", paidUntil: "2027-11-20" }, h, NOW);
+  check("v9.17: חבילה שנייה כותבת את הסוף המוארך", JSON.stringify(h.st.fields) === JSON.stringify([["972541234567", { until: "07.12.2027" }]]), JSON.stringify(h.st.fields));
+  await handleCharge({ ...GOOD, email: "reg@x.com", product: "half-299", rowId: "hh3", chargedAt: "2028-01-10", paidUntil: "2028-07-10" }, h, NOW);
+  check("v9.17: חבילה אחרי שהקודמת נגמרה: דף התשלום כותב, ואנחנו לא", h.st.fields.length === 1);
 }
 
 console.log(`\n${pass} עברו, ${fail} נכשלו\n`);
