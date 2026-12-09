@@ -872,6 +872,8 @@ const CHECKS = [
             if (txt !== exp) bad.push(`${tag}: עמודה ${d} "${txt}" במקום "${exp}"`);
           }
           if (errors.length) bad.push(`${tag}: שגיאה ${errors[0]}`);
+          // E2E_SHOTS=<תיקייה> שומר צילום של כרטיס הצעדים בכל מצב, להצגה לרון
+          if (process.env.E2E_SHOTS) await page.locator("[data-steps-title]").first().locator("xpath=..").screenshot({ path: `${process.env.E2E_SHOTS}/${tag.replace(/ /g, "-")}.png` }).catch(() => {});
         } finally { await context.close(); }
       };
       for (let i = 0; i < 7; i++) await run(add("2026-12-06", i));   // שבוע 2, ראשון עד שבת
