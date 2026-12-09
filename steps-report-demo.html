@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>דמו דוח צעדים</title>
+<style>
+  :root { --bg:#FAF3F4; --panel:#fff; --ink:#3A2B30; --line:#F1E4E7; --brand:#D45D79; --brandD:#A8425C; --brandBg:#FBE9EE; --track:#EBE1F7; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif; }
+  .wrap { max-width:390px; margin:0 auto; padding:16px; }
+  .demo-bar { background:#fff; border:1px dashed #bbb; border-radius:12px; padding:10px 12px; margin-bottom:16px; font-size:14px; }
+  .demo-bar b { display:block; margin-bottom:6px; }
+  .demo-bar button { font:inherit; font-size:13.5px; border:1px solid #bbb; background:#fff; border-radius:8px; padding:6px 10px; margin:3px 0 0 6px; cursor:pointer; }
+  .demo-bar button.on { background:#3A2B30; color:#fff; border-color:#3A2B30; }
+  .card { background:var(--panel); border:1.5px solid var(--brand); border-radius:16px; padding:16px; box-shadow:0 1px 3px rgba(0,0,0,.04); }
+  h2 { font-size:18px; margin:0 0 12px; display:flex; align-items:center; gap:6px; }
+  .toggle { display:flex; background:var(--bg); border-radius:10px; padding:3px; margin-bottom:12px; }
+  .toggle button { flex:1; font:inherit; font-size:14px; border:0; background:transparent; color:var(--ink); padding:8px 4px; border-radius:8px; cursor:pointer; }
+  .toggle button.on { background:#fff; color:var(--brandD); font-weight:700; box-shadow:0 1px 2px rgba(0,0,0,.08); }
+  .cells { display:flex; border:1.5px solid var(--brand); border-radius:12px; overflow:hidden; margin-bottom:12px; }
+  .cell { flex:1; text-align:center; padding:12px 6px; }
+  .cell + .cell { border-inline-start:1px solid var(--line); }
+  .cell.hl { background:var(--brandBg); }
+  .cell .l { font-size:13.5px; margin-bottom:5px; }
+  .cell .v { font-size:24px; font-weight:700; line-height:1.1; }
+  .cell.hl .v { color:var(--brandD); }
+  .cell .v.empty { font-size:24px; color:#c9b7bc; }
+  .note { font-size:12.5px; text-align:center; margin:-6px 0 12px; line-height:1.5; }
+  .sub { font-size:13px; margin-bottom:6px; }
+  .bars { display:flex; align-items:flex-end; gap:4px; height:130px; position:relative; padding:0 2px; }
+  .bar { flex:1; border-radius:4px 4px 0 0; }
+  .goal { position:absolute; left:0; right:0; border-top:2px dashed var(--brand); }
+  .goal span { position:absolute; left:4px; top:-16px; font-size:12px; color:var(--brandD); }
+  .xl { display:flex; gap:4px; font-size:10.5px; margin-top:4px; padding:0 2px; }
+  .xl span { flex:1; text-align:center; }
+  .xl span.wk { font-weight:700; color:var(--brandD); }
+  .legend { font-size:12.5px; margin-top:14px; line-height:1.6; background:#fff; border-radius:12px; padding:10px 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="demo-bar">
+    <b>דמו בלבד. בחרו מצב:</b>
+    <button data-s="wed" class="on">שבוע 2, יום רביעי (המקרה של מירב)</button>
+    <button data-s="sun">שבוע 2, יום ראשון בבוקר</button>
+    <button data-s="mon">שבוע 2, יום שני</button>
+  </div>
+
+  <div class="card">
+    <h2>👣 דוח צעדים</h2>
+    <div class="toggle">
+      <button data-v="week" class="on">השבוע בתוכנית</button>
+      <button data-v="last7">7 ימים אחרונים</button>
+    </div>
+    <div class="cells">
+      <div class="cell hl"><div class="l">היעד היומי</div><div class="v" id="goal">10,500</div></div>
+      <div class="cell"><div class="l" id="avgL"></div><div class="v" id="avgV"></div></div>
+    </div>
+    <div class="note" id="note"></div>
+    <div class="sub">צעדים יומיים - 14 הימים האחרונים</div>
+    <div class="bars" id="bars"></div>
+    <div class="xl" id="xl"></div>
+  </div>
+
+  <div class="legend">
+    העמודות של השבוע הנוכחי בתוכנית מסומנות בתאריך מודגש בתצוגת "השבוע בתוכנית". שאר הדוח (הגרף, היעד) לא משתנה.
+  </div>
+</div>
+
+<script>
+// שבוע 1: יעד 8,500. שבוע 2 (מראשון 06.12): יעד 10,500.
+const days = [
+  ["29/11",8200],["30/11",9100],["1/12",8700],["2/12",9900],["3/12",10200],["4/12",11000],["5/12",0],
+  ["6/12",11800],["7/12",11200],["8/12",12100],["9/12",0],["10/12",0],["11/12",0],["12/12",0]
+];
+const scen = {
+  wed: { lastIdx: 10, wkStart: 7 },  // רביעי 9/12
+  sun: { lastIdx: 7, wkStart: 7 },   // ראשון 6/12, עוד לא הוזן היום
+  mon: { lastIdx: 8, wkStart: 7 },   // שני 7/12
+};
+let S = "wed", V = "week";
+const goal = 10500;
+const fmt = n => n.toLocaleString("en-US");
+
+function render(){
+  const s = scen[S];
+  const data = days.map(d => d.slice());
+  if (S === "wed") data[10][1] = 10900;
+  if (S === "sun") data[7][1] = 0;
+  // 14 הימים האחרונים עד היום
+  const win = [];
+  for (let i = s.lastIdx - 13; i <= s.lastIdx; i++) win.push(i >= 0 ? data[i] : ["", 0]);
+  const wkIdx = []; for (let i = s.wkStart; i <= s.lastIdx; i++) wkIdx.push(i);
+
+  let label, val, note, empty = false;
+  if (V === "last7") {
+    const vals = []; for (let i = s.lastIdx - 6; i <= s.lastIdx; i++) if (data[i][1] > 0) vals.push(data[i][1]);
+    const n = vals.length, avg = n ? Math.round(vals.reduce((a,b)=>a+b,0)/n) : 0;
+    label = n === 1 ? "ממוצע יום אחד" : `ממוצע ${n} ימים`;
+    val = fmt(avg);
+    note = "הממוצע מחושב לפי הימים שהזנת בהם צעדים, מתוך 7 הימים האחרונים";
+  } else {
+    const vals = wkIdx.map(i => data[i][1]).filter(x => x > 0);
+    label = "ממוצע השבוע";
+    if (vals.length < 2) {
+      empty = true; val = "-";
+      note = "ממוצע השבוע יופיע אחרי יומיים שהזנת בהם צעדים";
+    } else {
+      val = fmt(Math.round(vals.reduce((a,b)=>a+b,0)/vals.length));
+      note = "הממוצע מחושב לפי הימים שהזנת בהם צעדים בשבוע הנוכחי בתוכנית";
+    }
+  }
+  document.getElementById("avgL").textContent = label;
+  const v = document.getElementById("avgV"); v.textContent = val; v.className = "v" + (empty ? " empty" : "");
+  document.getElementById("note").textContent = note;
+
+  const max = Math.max(goal, ...win.map(w => w[1]), 1) * 1.08;
+  const bars = document.getElementById("bars"); bars.innerHTML = "";
+  const xl = document.getElementById("xl"); xl.innerHTML = "";
+  const g = document.createElement("div"); g.className = "goal"; g.style.bottom = (goal / max * 130) + "px"; g.innerHTML = "<span>יעד</span>"; bars.appendChild(g);
+  win.forEach((w, k) => {
+    const idx = s.lastIdx - 13 + k;
+    const b = document.createElement("div"); b.className = "bar";
+    b.style.height = Math.max(w[1] / max * 130, 3) + "px";
+    b.style.background = w[1] === 0 ? "var(--line)" : (w[1] >= goal ? "var(--brand)" : "var(--track)");
+    bars.appendChild(b);
+    const t = document.createElement("span"); t.textContent = w[0];
+    if (V === "week" && idx >= s.wkStart) t.className = "wk";
+    xl.appendChild(t);
+  });
+  document.querySelectorAll(".toggle button").forEach(b => b.classList.toggle("on", b.dataset.v === V));
+  document.querySelectorAll(".demo-bar button").forEach(b => b.classList.toggle("on", b.dataset.s === S));
+}
+document.querySelectorAll(".toggle button").forEach(b => b.onclick = () => { V = b.dataset.v; render(); });
+document.querySelectorAll(".demo-bar button").forEach(b => b.onclick = () => { S = b.dataset.s; render(); });
+render();
+</script>
+</body>
+</html>
