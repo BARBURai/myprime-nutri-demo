@@ -26,6 +26,7 @@
   .cell .v { font-size:24px; font-weight:700; line-height:1.1; }
   .cell.hl .v { color:var(--brandD); }
   .cell .v.empty { font-size:24px; color:#c9b7bc; }
+  .cell .d { font-size:12.5px; margin-top:5px; }
   .note { font-size:12.5px; text-align:center; margin:-6px 0 12px; line-height:1.5; }
   .sub { font-size:13px; margin-bottom:6px; }
   .bars { display:flex; align-items:flex-end; gap:4px; height:130px; position:relative; padding:0 2px; }
@@ -50,12 +51,12 @@
   <div class="card">
     <h2>👣 דוח צעדים</h2>
     <div class="toggle">
-      <button data-v="week" class="on">השבוע בתוכנית</button>
+      <button data-v="week" class="on">שבוע 2 בתוכנית</button>
       <button data-v="last7">7 ימים אחרונים</button>
     </div>
     <div class="cells">
       <div class="cell hl"><div class="l">היעד היומי</div><div class="v" id="goal">10,500</div></div>
-      <div class="cell"><div class="l" id="avgL"></div><div class="v" id="avgV"></div></div>
+      <div class="cell"><div class="l" id="avgL"></div><div class="v" id="avgV"></div><div class="d" id="avgD"></div></div>
     </div>
     <div class="note" id="note"></div>
     <div class="sub">צעדים יומיים - 14 הימים האחרונים</div>
@@ -64,7 +65,7 @@
   </div>
 
   <div class="legend">
-    העמודות של השבוע הנוכחי בתוכנית מסומנות בתאריך מודגש בתצוגת "השבוע בתוכנית". שאר הדוח (הגרף, היעד) לא משתנה.
+    העמודות של השבוע הנוכחי בתוכנית מסומנות בתאריך מודגש בתצוגת "שבוע 2 בתוכנית". מספר השבוע והתאריכים מתחלפים לבד בכל שבוע. שאר הדוח (הגרף, היעד) לא משתנה.
   </div>
 </div>
 
@@ -93,7 +94,7 @@ function render(){
   for (let i = s.lastIdx - 13; i <= s.lastIdx; i++) win.push(i >= 0 ? data[i] : ["", 0]);
   const wkIdx = []; for (let i = s.wkStart; i <= s.lastIdx; i++) wkIdx.push(i);
 
-  let label, val, note, empty = false;
+  let label, val, note, dates = "", empty = false;
   if (V === "last7") {
     const vals = []; for (let i = s.lastIdx - 6; i <= s.lastIdx; i++) if (data[i][1] > 0) vals.push(data[i][1]);
     const n = vals.length, avg = n ? Math.round(vals.reduce((a,b)=>a+b,0)/n) : 0;
@@ -102,18 +103,20 @@ function render(){
     note = "הממוצע מחושב לפי הימים שהזנת בהם צעדים, מתוך 7 הימים האחרונים";
   } else {
     const vals = wkIdx.map(i => data[i][1]).filter(x => x > 0);
-    label = "ממוצע השבוע";
+    label = "ממוצע שבוע 2";
+    dates = "06.12 עד 12.12";
     if (vals.length < 2) {
       empty = true; val = "-";
-      note = "ממוצע השבוע יופיע אחרי יומיים שהזנת בהם צעדים";
+      note = "הממוצע מוצג מיומיים שהזנת בהם צעדים בשבוע הזה";
     } else {
       val = fmt(Math.round(vals.reduce((a,b)=>a+b,0)/vals.length));
-      note = "הממוצע מחושב לפי הימים שהזנת בהם צעדים בשבוע הנוכחי בתוכנית";
+      note = `לפי ${vals.length} הימים שהזנת בהם צעדים בשבוע הזה. הממוצע מוצג מיומיים של הזנה`;
     }
   }
   document.getElementById("avgL").textContent = label;
   const v = document.getElementById("avgV"); v.textContent = val; v.className = "v" + (empty ? " empty" : "");
   document.getElementById("note").textContent = note;
+  document.getElementById("avgD").textContent = dates;
 
   const max = Math.max(goal, ...win.map(w => w[1]), 1) * 1.08;
   const bars = document.getElementById("bars"); bars.innerHTML = "";
