@@ -835,11 +835,13 @@ const CHECKS = [
         cases++;
         const sbd = opts.empty ? {} : clean(Object.fromEntries(Object.entries(steps).filter(([d]) => d <= today)));
         const { context, page, errors } = await openApp(browser, device, { startDate: START, clock: today + "T08:00:00.000Z", seed: { profile: prof, stepsByDate: sbd, weights: [{ date: START, kg: 72 }] } });
+        const tag = today + (opts.last7 ? " 7ימים" : "") + (opts.empty ? " ריק" : "");
         try {
-          await page.locator("text=דוח").last().click();
+          await page.getByRole("button", { name: "לא עכשיו" }).first().click({ timeout: 1500 }).catch(() => {});   // חלונית צום לסירוגין, משבוע 8
+          const ok = await page.locator("text=דוח").last().click({ timeout: 8000 }).then(() => true, () => false);
+          if (!ok) { bad.push(`${tag}: לשונית הדוח לא נמצאה`); await page.screenshot({ path: `/tmp/claude-0/-home-user-myprime-nutri-demo/65e0ec34-2ba5-514a-a2a4-6332bfc8cf74/scratchpad/sim-${today}-${device.viewport.width}.png` }); return; }
           await page.waitForTimeout(400);
           const read = async (sel) => (await page.locator(sel).first().innerText().catch(() => "")).trim();
-          const tag = today + (opts.last7 ? " 7ימים" : "") + (opts.empty ? " ריק" : "");
           if (opts.last7) { await page.locator('[data-steps-view="last7"]').click(); await page.waitForTimeout(200); }
           const diff = Math.floor((Date.parse(today) - Date.parse(START)) / 86400000);
           const pw = Math.floor(diff / 7) + 1;
