@@ -10,6 +10,7 @@ const ok = (c, m) => { if (c) pass++; else { fail++; console.log("  ✗ " + m); 
 
 process.env.ADMIN_KEY = "owner-key";
 process.env.REPORT_KEY = "report-key";
+process.env.CONTSTATS_KEY = "cont-key";
 process.env.UPSTASH_REDIS_REST_URL = "https://redis.test";
 process.env.UPSTASH_REDIS_REST_TOKEN = "t";
 
@@ -85,6 +86,20 @@ down = false;
 
 // מפתח הדוח אינו פותח שום דבר אחר
 ok((await call("GET", { usage: "a@x.com" }, undefined, { "x-report-key": "report-key" })).code === 401, "מפתח הדוח בכותרת אינו פותח את מסך הניהול");
+
+// v9.19: מפתח נפרד לדשבורד, CONTSTATS_KEY, פותח את המונים בלבד
+ok((await call("GET", { contstats: "" }, undefined, { "x-report-key": "cont-key" })).code === 200, "מפתח הדשבורד בכותרת: 200");
+ok((await call("GET", { contstats: "", key: "cont-key" })).code === 200, "מפתח הדשבורד בכתובת: 200");
+ok((await call("GET", { tracks: "", key: "cont-key" })).code === 401, "מפתח הדשבורד אינו פותח את ?tracks");
+ok((await call("GET", { tracks: "360", key: "cont-key" })).code === 401, "ולא את ?tracks=360");
+ok((await call("GET", { usage: "a@x.com" }, undefined, { "x-report-key": "cont-key" })).code === 401, "ולא את מסך הניהול, בכותרת");
+ok((await call("GET", { usage: "a@x.com", key: "cont-key" })).code === 401, "ולא את מסך הניהול, בכתובת");
+ok((await call("GET", { contstats: "", key: "cont-ke" })).code === 401, "מפתח קצר באות אחת: 401");
+delete process.env.CONTSTATS_KEY;
+ok((await call("GET", { contstats: "", key: "cont-key" })).code === 401, "בלי המשתנה בוורסל: המפתח אינו קיים");
+ok((await call("GET", { contstats: "", key: "" })).code === 401, "בלי המשתנה, מפתח ריק אינו פותח");
+ok((await call("GET", { contstats: "", key: "report-key" })).code === 200, "ומפתח הדוח ממשיך לעבוד");
+process.env.CONTSTATS_KEY = "cont-key";
 
 // האפליקציה
 const { readFileSync } = await import("node:fs");

@@ -819,6 +819,121 @@ const CHECKS = [
     },
   },
   {
+    // v9.20, סימולציה: מחזור קבוע (29.11.2026), שעון נעוץ על כל אחד משבעת ימי השבוע,
+    // צעדים אקראיים קבועים עם ימים ריקים, והממוצע מחושב כאן בנפרד ומושווה למסך.
+    name: "דוח צעדים, סימולציה: כל ימי השבוע, שבוע 1, שבוע 12, 7 ימים וריק",
+    async run(browser, device) {
+      const START = "2026-11-29";
+      const add = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
+      let seed = 7; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+      const steps = {}; for (let i = 0; i < 90; i++) { const r = rnd(); steps[add(START, i)] = r < 0.3 ? 0 : 4000 + Math.round(r * 9000); }
+      const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v > 0));
+      const prof = { age: 50, heightCm: 165, weightKg: 72, activity: "יושבני", weeklyRateG: 250, goalWeightKg: 65, returnPct: 50, startDate: START, calorieOverride: null, stepGoal: 9000, stepBaseline: 7000, tipsSeen: ["cal", "steps", "tracker", "cabinet", "trackerfill", "stepbaseline", "water", "protein", "weeklysummary", "notifyAsked", "appTour"], keepShabbat: false, fasting: false, cupMl: 250, diet: [], allergies: [], dislikes: "", name: "בדיקה", catchup: "done", lossStopAt: null };
+      const fmt = (n) => n.toLocaleString("en-US");
+      const bad = []; let cases = 0;
+      const run = async (today, opts = {}) => {
+        cases++;
+        const sbd = opts.empty ? {} : clean(Object.fromEntries(Object.entries(steps).filter(([d]) => d <= today)));
+        const { context, page, errors } = await openApp(browser, device, { startDate: START, clock: today + "T08:00:00.000Z", seed: { profile: prof, stepsByDate: sbd, weights: [{ date: START, kg: 72 }] } });
+        const tag = today + (opts.last7 ? " 7ימים" : "") + (opts.empty ? " ריק" : "");
+        try {
+          await page.getByRole("button", { name: "לא עכשיו" }).first().click({ timeout: 1500 }).catch(() => {});   // חלונית צום לסירוגין, משבוע 8
+          const ok = await page.locator("text=דוח").last().click({ timeout: 8000 }).then(() => true, () => false);
+          if (!ok) { bad.push(`${tag}: לשונית הדוח לא נמצאה`); await page.screenshot({ path: `/tmp/claude-0/-home-user-myprime-nutri-demo/65e0ec34-2ba5-514a-a2a4-6332bfc8cf74/scratchpad/sim-${today}-${device.viewport.width}.png` }); return; }
+          await page.waitForTimeout(400);
+          const read = async (sel) => (await page.locator(sel).first().innerText().catch(() => "")).trim();
+          if (opts.last7) { await page.locator('[data-steps-view="last7"]').click(); await page.waitForTimeout(200); }
+          const diff = Math.floor((Date.parse(today) - Date.parse(START)) / 86400000);
+          const pw = Math.floor(diff / 7) + 1;
+          let expAvg, expNote, expTitle, expBars;
+          if (opts.last7) {
+            const v = []; for (let i = 6; i >= 0; i--) { const s = sbd[add(today, -i)] || 0; if (s > 0) v.push(s); }
+            expAvg = v.length ? fmt(Math.round(v.reduce((a, b) => a + b, 0) / v.length)) : "0";
+            expTitle = "צעדים יומיים - 7 הימים האחרונים";
+            expBars = Array.from({ length: 7 }, (_, i) => add(today, -6 + i));
+          } else {
+            const wk = add(START, (pw - 1) * 7);
+            const v = []; for (let i = 0; i < 7; i++) { const d = add(wk, i); if (d <= today && (sbd[d] || 0) > 0) v.push(sbd[d]); }
+            expAvg = v.length >= 2 ? fmt(Math.round(v.reduce((a, b) => a + b, 0) / v.length)) : "-";
+            expNote = v.length >= 2 ? `לפי ${v.length} הימים` : "מיומיים שהזנת";
+            const dd = (d) => d.slice(8, 10) + "." + d.slice(5, 7);
+            expTitle = `שבוע ${pw} בתוכנית (${dd(wk)} עד ${dd(add(wk, 6))})`;
+            expBars = Array.from({ length: 7 }, (_, i) => add(wk, i));
+          }
+          const avg = await read("[data-steps-avg]");
+          if (avg !== expAvg) bad.push(`${tag}: ממוצע ${avg} במקום ${expAvg}`);
+          if (expNote && !(await read("[data-steps-note]")).includes(expNote)) bad.push(`${tag}: שורת ההסבר`);
+          if (!(await read("[data-steps-title]")).includes(expTitle)) bad.push(`${tag}: כותרת "${await read("[data-steps-title]")}"`);
+          const bars = await page.locator("[data-steps-bar]").evaluateAll((els) => els.map((e) => [e.getAttribute("data-steps-bar"), e.innerText.trim()]));
+          if (bars.map((b) => b[0]).join() !== expBars.join()) bad.push(`${tag}: ימים בגרף ${bars.map((b) => b[0]).join()}`);
+          for (const [d, txt] of bars) {
+            const s = sbd[d] || 0;
+            const exp = d > today ? "" : s > 0 ? fmt(s) : d === today ? "עוד לא הוזן" : "לא הוזן";
+            if (txt !== exp) bad.push(`${tag}: עמודה ${d} "${txt}" במקום "${exp}"`);
+          }
+          if (errors.length) bad.push(`${tag}: שגיאה ${errors[0]}`);
+          // E2E_SHOTS=<תיקייה> שומר צילום של כרטיס הצעדים בכל מצב, להצגה לרון
+          if (process.env.E2E_SHOTS) await page.locator("[data-steps-title]").first().locator("xpath=..").screenshot({ path: `${process.env.E2E_SHOTS}/${tag.replace(/ /g, "-")}.png` }).catch(() => {});
+        } finally { await context.close(); }
+      };
+      for (let i = 0; i < 7; i++) await run(add("2026-12-06", i));   // שבוע 2, ראשון עד שבת
+      await run("2026-12-02");                                         // שבוע 1
+      await run("2027-02-17");                                         // שבוע 12, אחרי התוכנית
+      await run("2026-12-09", { last7: true });
+      await run("2026-12-09", { empty: true });
+      return { ok: bad.length === 0, detail: bad.length ? bad.slice(0, 6).join(" · ") : `${cases} מצבים, כל המספרים תואמים לחישוב הנפרד` };
+    },
+  },
+  {
+    // v9.20: דוח הצעדים לפי שבוע בתוכנית. שני הצדדים: יום אחד בשבוע אינו נותן ממוצע,
+    // ושני ימים כן. ותצוגת 7 הימים נשמרת במכשיר.
+    name: "דוח צעדים: שבוע בתוכנית, ממוצע מיומיים, ו-7 ימים אחרונים",
+    async run(browser, device) {
+      const start = sundayWeeksAgo(1);          // שבוע 2
+      const wk = sundayWeeksAgo(0);             // ראשון של השבוע הזה
+      const prof = { age: 50, heightCm: 165, weightKg: 72, activity: "יושבני", weeklyRateG: 250, goalWeightKg: 65, returnPct: 50, startDate: start, calorieOverride: null, stepGoal: 9000, stepBaseline: 7000, tipsSeen: ["cal", "steps", "tracker", "cabinet", "trackerfill", "stepbaseline", "water", "protein", "weeklysummary", "notifyAsked", "appTour"], keepShabbat: false, fasting: false, cupMl: 250, diet: [], allergies: [], dislikes: "", name: "בדיקה", catchup: "done", lossStopAt: null };
+      const lastWeek = {}; for (let i = 1; i <= 6; i++) lastWeek[new Date(Date.parse(wk + "T00:00:00Z") - i * 86400000).toISOString().slice(0, 10)] = 8000;
+      const bad = [];
+      const read = async (page, sel) => (await page.locator(sel).first().innerText().catch(() => "")).trim();
+      // א. יום אחד בשבוע הזה, ראשון: אין ממוצע
+      {
+        const { context, page, errors } = await openApp(browser, device, { startDate: start, seed: { profile: prof, stepsByDate: { ...lastWeek, [wk]: 12000 }, weights: [{ date: start, kg: 72 }] } });
+        await page.locator("text=דוח").last().click();
+        await page.waitForTimeout(500);
+        const avg = await read(page, "[data-steps-avg]");
+        if (avg !== "-") bad.push("יום אחד נתן ממוצע " + avg);
+        if (!(await read(page, "[data-steps-note]")).includes("מיומיים")) bad.push("חסרה שורת היומיים");
+        const t = await read(page, "[data-steps-title]");
+        if (!t.includes("שבוע 2 בתוכנית")) bad.push("כותרת הגרף: " + t);
+        const bars = await page.locator("[data-steps-bar]").count();
+        if (bars !== 7) bad.push(bars + " עמודות בשבוע");
+        if (await page.locator(`[data-steps-bar="${start}"]`).count()) bad.push("שבוע קודם בגרף השבוע");
+        await page.locator('[data-steps-view="last7"]').click();
+        await page.waitForTimeout(300);
+        if (!(await read(page, "[data-steps-title]")).includes("7 הימים האחרונים")) bad.push("תצוגת 7 ימים לא נפתחה");
+        if ((await page.locator("[data-steps-bar]").count()) !== 7) bad.push("לא 7 עמודות ב-7 ימים");
+        await page.reload(); await page.waitForTimeout(800);
+        await page.locator("text=דוח").last().click();
+        await page.waitForTimeout(500);
+        if (!(await read(page, "[data-steps-title]")).includes("7 הימים האחרונים")) bad.push("הבחירה לא נשמרה");
+        if (errors.length) bad.push("שגיאה: " + errors[0]);
+        await context.close();
+      }
+      // ב. שני ימים בשבוע הזה: ממוצע (רק כשהיום אינו ראשון)
+      if (TODAY > wk) {
+        const { context, page, errors } = await openApp(browser, device, { startDate: start, seed: { profile: prof, stepsByDate: { ...lastWeek, [wk]: 12000, [TODAY]: 10000 }, weights: [{ date: start, kg: 72 }] } });
+        await page.locator("text=דוח").last().click();
+        await page.waitForTimeout(500);
+        const avg = await read(page, "[data-steps-avg]");
+        if (avg.replace(/,/g, "") !== "11000") bad.push("ממוצע שני ימים " + avg);
+        if (!(await read(page, "[data-steps-note]")).includes("לפי 2 הימים")) bad.push("שורת לפי 2 הימים חסרה");
+        if (errors.length) bad.push("שגיאה: " + errors[0]);
+        await context.close();
+      }
+      return { ok: bad.length === 0, detail: bad.length ? bad.join(" · ") : "יום אחד בלי ממוצע · שני ימים 11,000 · 7 ימים נשמר" };
+    },
+  },
+  {
     // The whole journey in one scenario, because the halves are meaningless apart: a rule
     // that only ever fires looks exactly like a rule that never fires. She crosses the line
     // on a weight she reports, gets the screen, lands in maintenance with the rate list

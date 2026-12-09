@@ -151,7 +151,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "9.18";
+const ADMIN_VERSION = "9.20";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -1147,8 +1147,11 @@ export default async function handler(req, res) {
     return sendTracks(res, RU, RT, String(req.query.tracks) === "360");
   }
   // v9.12: המונים של מסלולי ההמשך לדשבורד, באותו מפתח דוח. גם בכותרת `x-report-key`.
+  // v9.19: ובנוסף `CONTSTATS_KEY`, מפתח נפרד לדשבורד שפותח את המונים האלה בלבד. בלי המשתנה אין שינוי.
   const repKey = key || String((req.headers || {})["x-report-key"] || "").trim();
-  if (req.method === "GET" && req.query.contstats !== undefined && reportKey && repKey.length === reportKey.length && repKey === reportKey) {
+  const contKey = process.env.CONTSTATS_KEY || "";
+  const keyIs = (k) => !!k && repKey.length === k.length && repKey === k;
+  if (req.method === "GET" && req.query.contstats !== undefined && (keyIs(reportKey) || keyIs(contKey))) {
     if (!RU || !RT) return res.status(503).json({ ok: false, error: "no_store" });
     try { return res.status(200).json(await contStats((cmds) => redisPipe(RU, RT, cmds), israelDay(0))); }
     catch (e) { return res.status(502).json({ ok: false, error: "read_failed" }); }
