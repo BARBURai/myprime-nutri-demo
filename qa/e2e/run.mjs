@@ -819,6 +819,55 @@ const CHECKS = [
     },
   },
   {
+    // v9.20: דוח הצעדים לפי שבוע בתוכנית. שני הצדדים: יום אחד בשבוע אינו נותן ממוצע,
+    // ושני ימים כן. ותצוגת 7 הימים נשמרת במכשיר.
+    name: "דוח צעדים: שבוע בתוכנית, ממוצע מיומיים, ו-7 ימים אחרונים",
+    async run(browser, device) {
+      const start = sundayWeeksAgo(1);          // שבוע 2
+      const wk = sundayWeeksAgo(0);             // ראשון של השבוע הזה
+      const prof = { age: 50, heightCm: 165, weightKg: 72, activity: "יושבני", weeklyRateG: 250, goalWeightKg: 65, returnPct: 50, startDate: start, calorieOverride: null, stepGoal: 9000, stepBaseline: 7000, tipsSeen: ["cal", "steps", "tracker", "cabinet", "trackerfill", "stepbaseline", "water", "protein", "weeklysummary", "notifyAsked", "appTour"], keepShabbat: false, fasting: false, cupMl: 250, diet: [], allergies: [], dislikes: "", name: "בדיקה", catchup: "done", lossStopAt: null };
+      const lastWeek = {}; for (let i = 1; i <= 6; i++) lastWeek[new Date(Date.parse(wk + "T00:00:00Z") - i * 86400000).toISOString().slice(0, 10)] = 8000;
+      const bad = [];
+      const read = async (page, sel) => (await page.locator(sel).first().innerText().catch(() => "")).trim();
+      // א. יום אחד בשבוע הזה, ראשון: אין ממוצע
+      {
+        const { context, page, errors } = await openApp(browser, device, { startDate: start, seed: { profile: prof, stepsByDate: { ...lastWeek, [wk]: 12000 }, weights: [{ date: start, kg: 72 }] } });
+        await page.locator("text=דוח").last().click();
+        await page.waitForTimeout(500);
+        const avg = await read(page, "[data-steps-avg]");
+        if (avg !== "-") bad.push("יום אחד נתן ממוצע " + avg);
+        if (!(await read(page, "[data-steps-note]")).includes("מיומיים")) bad.push("חסרה שורת היומיים");
+        const t = await read(page, "[data-steps-title]");
+        if (!t.includes("שבוע 2 בתוכנית")) bad.push("כותרת הגרף: " + t);
+        const bars = await page.locator("[data-steps-bar]").count();
+        if (bars !== 7) bad.push(bars + " עמודות בשבוע");
+        if (await page.locator(`[data-steps-bar="${start}"]`).count()) bad.push("שבוע קודם בגרף השבוע");
+        await page.locator('[data-steps-view="last7"]').click();
+        await page.waitForTimeout(300);
+        if (!(await read(page, "[data-steps-title]")).includes("7 הימים האחרונים")) bad.push("תצוגת 7 ימים לא נפתחה");
+        if ((await page.locator("[data-steps-bar]").count()) !== 7) bad.push("לא 7 עמודות ב-7 ימים");
+        await page.reload(); await page.waitForTimeout(800);
+        await page.locator("text=דוח").last().click();
+        await page.waitForTimeout(500);
+        if (!(await read(page, "[data-steps-title]")).includes("7 הימים האחרונים")) bad.push("הבחירה לא נשמרה");
+        if (errors.length) bad.push("שגיאה: " + errors[0]);
+        await context.close();
+      }
+      // ב. שני ימים בשבוע הזה: ממוצע (רק כשהיום אינו ראשון)
+      if (TODAY > wk) {
+        const { context, page, errors } = await openApp(browser, device, { startDate: start, seed: { profile: prof, stepsByDate: { ...lastWeek, [wk]: 12000, [TODAY]: 10000 }, weights: [{ date: start, kg: 72 }] } });
+        await page.locator("text=דוח").last().click();
+        await page.waitForTimeout(500);
+        const avg = await read(page, "[data-steps-avg]");
+        if (avg.replace(/,/g, "") !== "11000") bad.push("ממוצע שני ימים " + avg);
+        if (!(await read(page, "[data-steps-note]")).includes("לפי 2 הימים")) bad.push("שורת לפי 2 הימים חסרה");
+        if (errors.length) bad.push("שגיאה: " + errors[0]);
+        await context.close();
+      }
+      return { ok: bad.length === 0, detail: bad.length ? bad.join(" · ") : "יום אחד בלי ממוצע · שני ימים 11,000 · 7 ימים נשמר" };
+    },
+  },
+  {
     // The whole journey in one scenario, because the halves are meaningless apart: a rule
     // that only ever fires looks exactly like a rule that never fires. She crosses the line
     // on a weight she reports, gets the screen, lands in maintenance with the rate list

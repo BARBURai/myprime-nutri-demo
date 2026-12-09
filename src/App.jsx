@@ -787,7 +787,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-const VERSION = "9.19";
+const VERSION = "9.20";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
@@ -2305,6 +2305,9 @@ function GoalDash({ cx, cy }) {
 }
 
 function ReportScreen({ weights, addWeight, log, targets, onMaintain, programWeek, stepsByDate = {}, activityLog = [], weightKg, startDate, stepGoalStored, stepsOpen, today = TODAY, onEditSteps }) {
+  // v9.20: דוח הצעדים לפי שבוע בתוכנית או 7 ימים אחרונים. הבחירה נשמרת במכשיר.
+  const [stepsView, setStepsViewRaw] = useState(() => { try { return localStorage.getItem("mp_steps_view_v1") === "last7" ? "last7" : "week"; } catch { return "week"; } });
+  const setStepsView = (v) => { setStepsViewRaw(v); try { localStorage.setItem("mp_steps_view_v1", v); } catch {} };
   const data = weights.map((w) => ({ ...w, label: `${parseDay(w.date).getUTCDate()}/${parseDay(w.date).getUTCMonth() + 1}` }));
   const change = Math.round((weights[weights.length - 1].kg - weights[0].kg) * 10) / 10;
   const current = weights[weights.length - 1].kg;
@@ -2379,46 +2382,83 @@ function ReportScreen({ weights, addWeight, log, targets, onMaintain, programWee
         <button onClick={() => jump(weightRef)} style={jumpBtn}><TrendingDown size={15} color={C.brand} /> משקל</button>
       </div>
       {stepsOpen && (() => {
-        const sData = Array.from({ length: 14 }, (_, i) => {
-          const d = addDays(today, -13 + i);
-          return { label: `${parseDay(d).getUTCDate()}/${parseDay(d).getUTCMonth() + 1}`, steps: stepsByDate[d] || 0 };
-        });
         const stepsToday = stepsByDate[today] || 0;
         const baseline = stepBaseline(stepsByDate, startDate);
         const goal = effectiveStepGoal(stepGoalStored, programWeek);
-        const avg7s = steps7stats(stepsByDate, today);
-        const avg7 = avg7s.avg;
-        const avg7Label = avg7s.n <= 0 ? "ממוצע 7 ימים" : avg7s.n === 1 ? "ממוצע יום אחד" : `ממוצע ${avg7s.n} ימים`;
-        const maxStep = Math.max(goal || 0, ...sData.map((x) => x.steps), 1);
+        // שבוע בתוכנית: מיום ראשון של השבוע הנוכחי (המחזור מתחיל תמיד בראשון) ועד שבת.
+        const pw = startDate ? programWeekFor(startDate, today) : 0;
+        const canWeek = pw >= 1;
+        const view = canWeek ? stepsView : "last7";
+        const ddmm = (d) => `${pad2(parseDay(d).getUTCDate())}.${pad2(parseDay(d).getUTCMonth() + 1)}`;
+        let slots, avgLabel, avgVal, avgDates = "", avgEmpty = false, note, graphTitle;
+        if (view === "week") {
+          const wkStart = addDays(startDate, (pw - 1) * 7);
+          const wkEnd = addDays(wkStart, 6);
+          const range = `${ddmm(wkStart)} עד ${ddmm(wkEnd)}`;
+          slots = Array.from({ length: 7 }, (_, i) => { const d = addDays(wkStart, i); return { d, steps: stepsByDate[d] || 0, future: d > today, isToday: d === today }; });
+          const vals = slots.filter((x) => !x.future && x.steps > 0).map((x) => x.steps);
+          avgLabel = `ממוצע שבוע ${pw}`;
+          avgDates = range;
+          if (vals.length < 2) { avgEmpty = true; avgVal = "-"; note = "הממוצע מוצג מיומיים שהזנת בהם צעדים בשבוע הזה"; }
+          else { avgVal = Math.round(vals.reduce((a, b) => a + b, 0) / vals.length).toLocaleString(); note = `לפי ${vals.length} הימים שהזנת בהם צעדים בשבוע הזה. הממוצע מוצג מיומיים של הזנה`; }
+          graphTitle = `צעדים יומיים - שבוע ${pw} בתוכנית (${range})`;
+        } else {
+          const avg7s = steps7stats(stepsByDate, today);
+          avgLabel = avg7s.n <= 0 ? "ממוצע 7 ימים" : avg7s.n === 1 ? "ממוצע יום אחד" : `ממוצע ${avg7s.n} ימים`;
+          avgVal = avg7s.avg.toLocaleString();
+          note = "הממוצע מחושב לפי הימים שהזנת בהם צעדים, מתוך 7 הימים האחרונים";
+          slots = Array.from({ length: 7 }, (_, i) => { const d = addDays(today, -6 + i); return { d, steps: stepsByDate[d] || 0, future: false, isToday: d === today }; });
+          graphTitle = "צעדים יומיים - 7 הימים האחרונים";
+        }
+        const maxStep = Math.max(goal || 0, ...slots.map((x) => x.steps), 1) * 1.08;
+        const BAR_H = 130;
         const cells = [
           { label: "היעד היומי", val: goal ? goal.toLocaleString() : "במדידה", hl: true },
-          { label: avg7Label, val: avg7.toLocaleString() },
+          { label: avgLabel, val: avgVal, dates: avgDates, empty: avgEmpty },
         ];
+        const tabBtn = (v, text) => (
+          <button key={v} data-steps-view={v} onClick={() => setStepsView(v)} style={{ flex: 1, fontFamily: fontStack, fontSize: 14, border: 0, padding: "8px 4px", borderRadius: 8, cursor: "pointer", background: view === v ? "#fff" : "transparent", color: view === v ? C.brandD : C.ink, fontWeight: view === v ? 700 : 400, boxShadow: view === v ? "0 1px 2px rgba(0,0,0,.08)" : "none" }}>{text}</button>
+        );
         return (
           <div ref={stepsRef} style={cardBox}>
             <CardHeading icon={Footprints} text="דוח צעדים" />
+            {canWeek && (
+              <div style={{ display: "flex", background: C.bg, borderRadius: 10, padding: 3, marginBottom: 12 }}>
+                {tabBtn("week", `שבוע ${pw} בתוכנית`)}
+                {tabBtn("last7", "7 ימים אחרונים")}
+              </div>
+            )}
             <div style={{ display: "flex", border: `1.5px solid ${C.brand}`, borderRadius: 12, overflow: "hidden", marginBottom: 12 }}>
               {cells.map((c, i) => (
                 <div key={i} style={{ flex: 1, textAlign: "center", padding: "12px 6px", borderInlineStart: i === 0 ? "none" : `1px solid ${C.line}`, background: c.hl ? C.brandBg : "transparent" }}>
                   <div style={{ fontSize: 13.5, color: C.sub, marginBottom: 5 }}>{c.label}</div>
-                  <div style={{ fontSize: 24, fontWeight: 700, color: c.hl ? C.brandD : C.ink, lineHeight: 1.1 }}>{c.val}</div>
+                  <div data-steps-avg={i === 1 ? "" : undefined} style={{ fontSize: 24, fontWeight: 700, color: c.hl ? C.brandD : c.empty ? "#c9b7bc" : C.ink, lineHeight: 1.1 }}>{c.val}</div>
+                  {c.dates && <div style={{ fontSize: 12.5, color: C.sub, marginTop: 5 }}>{c.dates}</div>}
                 </div>
               ))}
             </div>
-            <div style={{ fontSize: 12.5, color: C.faint, textAlign: "center", marginTop: -6, marginBottom: 12 }}>הממוצע מחושב לפי הימים שהזנת בהם צעדים, מתוך 7 הימים האחרונים</div>
-            <div style={{ fontSize: 13, color: C.faint, marginBottom: 2 }}>צעדים יומיים - 14 הימים האחרונים</div>
-            <div style={{ height: 150, margin: "6px -6px 0" }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={sData} margin={{ top: 6, right: 8, left: 8, bottom: 0 }}>
-                  <XAxis dataKey="label" tick={{ fontSize: 12, fill: C.faint }} axisLine={false} tickLine={false} interval={1} />
-                  <YAxis domain={[0, maxStep]} hide />
-                  <Tooltip contentStyle={{ fontSize: 15, borderRadius: 8, border: `1px solid ${C.line}`, fontFamily: fontStack }} formatter={(v) => [`${Number(v).toLocaleString()} צעדים`, ""]} labelFormatter={(l) => l} />
-                  {goal && <ReferenceLine y={goal} stroke={C.brand} strokeDasharray="4 4" label={{ value: `יעד`, position: "insideTopRight", fontSize: 12, fill: C.brandD }} />}
-                  <Bar dataKey="steps" radius={[4, 4, 0, 0]}>
-                    {sData.map((d, i) => (<Cell key={i} fill={d.steps === 0 ? C.line : (goal && d.steps >= goal) ? C.brand : C.proteinTrack} />))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
+            <div data-steps-note style={{ fontSize: 12.5, color: C.faint, textAlign: "center", marginTop: -6, marginBottom: 12, lineHeight: 1.5 }}>{note}</div>
+            <div data-steps-title style={{ fontSize: 13, color: C.faint, marginBottom: 2 }}>{graphTitle}</div>
+            <div style={{ display: "flex", alignItems: "flex-end", gap: 8, height: BAR_H, marginTop: 20, position: "relative", padding: "0 2px" }}>
+              {goal ? (
+                <div style={{ position: "absolute", left: 0, right: 0, bottom: goal / maxStep * BAR_H, borderTop: `2px dashed ${C.brand}` }}>
+                  <span style={{ position: "absolute", left: 4, top: -16, fontSize: 12, color: C.brandD }}>יעד</span>
+                </div>
+              ) : null}
+              {slots.map((x) => (
+                <div key={x.d} data-steps-bar={x.d} style={{ flex: 1, borderRadius: "4px 4px 0 0", position: "relative", height: x.future ? 0 : Math.max(x.steps / maxStep * BAR_H, 3), background: x.future ? "transparent" : x.steps === 0 ? C.line : (goal && x.steps >= goal) ? C.brand : C.proteinTrack }}>
+                  {!x.future && (
+                    <i style={{ position: "absolute", top: -15, left: -4, right: -4, textAlign: "center", fontStyle: "normal", fontSize: 9.5, lineHeight: 1.1, whiteSpace: "nowrap", color: C.sub, opacity: x.steps === 0 ? 0.7 : 1 }}>
+                      {x.steps > 0 ? x.steps.toLocaleString() : x.isToday ? "עוד לא הוזן" : "לא הוזן"}
+                    </i>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div style={{ display: "flex", gap: 8, fontSize: 11.5, lineHeight: 1.3, marginTop: 4, padding: "0 2px", color: C.faint }}>
+              {slots.map((x) => (
+                <span key={x.d} style={{ flex: 1, textAlign: "center", opacity: x.future ? 0.4 : 1 }}>{HE_DAYS[parseDay(x.d).getUTCDay()]}<br />{parseDay(x.d).getUTCDate()}/{parseDay(x.d).getUTCMonth() + 1}</span>
+              ))}
             </div>
             <div style={{ marginTop: 8 }}><Btn variant="ghost" onClick={onEditSteps} style={{ padding: "9px" }}>+ עדכון צעדים להיום</Btn></div>
             <StepGuideLink style={{ marginTop: 10 }} />
