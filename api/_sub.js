@@ -101,10 +101,31 @@ export function addMonthIso(d) {
   const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
   return new Date(Date.UTC(y, m, Math.min(dd, last))).toISOString().slice(0, 10);
 }
+// ===== המנוי מתחיל בסוף התוכנית. v9.21, החלטת רון =====
+//
+// מי שקונה מנוי או חבילה לפני שהגישה לתוכנית נגמרה לא מפסידה את הימים שנשארו לה. **הימים
+// נספרים פעם אחת, ביום הקנייה הראשונה** (סוף הגישה פחות יום הקנייה, עד 120), נשמרים ב-`shift`,
+// ומתווספים לכל תאריך שמגיע מבחוץ: החיוב, הביטול בקארדקום, והתשובה של דף התשלום אחרי ביטול.
+// **יום החיוב האמיתי (`nextCharge`) לא זז**, רק סוף הגישה. רשומה בלי `shift` מתנהגת כמו קודם.
+export const SHIFT_MAX = 120;
+export function addDaysIso(d, n) {
+  if (!DATE_RE.test(String(d || "")) || !n) return d;
+  const t = new Date(String(d) + "T00:00:00Z");
+  t.setUTCDate(t.getUTCDate() + Number(n));
+  return t.toISOString().slice(0, 10);
+}
+export function shiftDays(accessEnd, chargedAt) {
+  if (!DATE_RE.test(String(accessEnd || "")) || !DATE_RE.test(String(chargedAt || ""))) return 0;
+  const n = Math.round((Date.parse(accessEnd + "T00:00:00Z") - Date.parse(chargedAt + "T00:00:00Z")) / 86400000);
+  return n > 0 ? Math.min(n, SHIFT_MAX) : 0;
+}
+export const recShift = (rec) => Math.max(0, Math.min(SHIFT_MAX, parseInt(rec && rec.shift, 10) || 0));
+export const shifted = (d, rec) => addDaysIso(d, recShift(rec));
+
 export function clampCancelled(rec, today) {
   if (!rec || !rec.cancelledAt || recPlan(rec) === "half") return;
   if (!DATE_RE.test(String(rec.lastCharge || "")) || !DATE_RE.test(String(rec.paidUntil || ""))) return;
-  let end = addMonthIso(rec.lastCharge);
+  let end = shifted(addMonthIso(rec.lastCharge), rec);
   if (today && end < today && rec.paidUntil >= today) end = today;
   if (end < rec.paidUntil) { rec.graceUntil = rec.paidUntil; rec.paidUntil = end; }
 }
@@ -186,8 +207,16 @@ export function parseCharge(body) {
 
 // **החיוב עצמו, בלי רשת.** אותו `rowId` משפיע פעם אחת בלבד, וסוף הגישה הוא הגדול מבין מה
 // שכבר יש לבין `paidUntil`. **לא מוסיפים חודש בעצמנו**, דף התשלום כבר חישב.
-export function applyCharge(prev, c, nowIso) {
+export function applyCharge(prev, c, nowIso, accessEnd) {
   const rec = prev ? { ...prev } : {};
+  // v9.21: קנייה שמתחילה מנוי חדש (אין רשומה, או שהקודם כבר נגמר) סופרת מחדש כמה ימים נשארו לה
+  // בתוכנית. חיוב שמגיע כשהמנוי פתוח ממשיך עם הימים שכבר נספרו.
+  const fresh = !prev || !DATE_RE.test(String(prev.paidUntil || "")) || prev.paidUntil < c.chargedAt;
+  let newShift = 0;
+  if (fresh) {
+    newShift = shiftDays(accessEnd, c.chargedAt);
+    if (newShift) rec.shift = newShift; else delete rec.shift;
+  }
   const rows = Array.isArray(rec.rows) ? rec.rows.slice() : [];
   if (rows.includes(c.rowId)) return { rec: prev, dup: true };
   rows.unshift(c.rowId);
@@ -196,7 +225,7 @@ export function applyCharge(prev, c, nowIso) {
   // v9.14, החלטת רון: חבילת חצי שנה שנקנתה לפני שהקודמת נגמרה מתחילה מסוף הקודמת, ולא
   // מיום הקנייה. דף התשלום שולח יום קנייה ועוד שישה חודשים ואינו יודע על החבילה הקיימת,
   // ובלי זה הימים שנשארו לה הלכו לאיבוד. רק חבילה על חבילה, ורק כשהקודמת עוד פתוחה.
-  let incoming = c.paidUntil;
+  let incoming = shifted(c.paidUntil, rec);
   if (plan === "half" && recPlan(rec) === "half" && DATE_RE.test(String(rec.paidUntil || "")) && rec.paidUntil >= c.chargedAt) {
     let d = rec.paidUntil;
     for (let i = 0; i < 6; i++) d = addMonthIso(d);
@@ -229,7 +258,7 @@ export function applyCharge(prev, c, nowIso) {
   // וחיוב שעבר אחרי חיוב שנכשל: הכרטיס עבר, ואין יותר מה להציג.
   if (rec.declinedAt && c.chargedAt >= rec.declinedAt) { delete rec.declinedAt; delete rec.declinedStatus; delete rec.declineTold; }
   rec.at = nowIso;
-  return { rec, dup: false };
+  return { rec, dup: false, newShift };
 }
 
 // **מי היא אצלנו.** `list` הוא [{ email, phone }] של כל מי שרשומה, מהשרת או מהגיליון ומההוספה
@@ -279,7 +308,11 @@ export async function handleCharge(body, deps, nowIso) {
   let prev = null;
   try { prev = parseRec(await deps.cmd(["HGET", SUB_HASH, who.email])); }
   catch (e) { return { status: 503, json: { ok: false, error: "store_failed" } }; }
-  const { rec, dup } = applyCharge(prev, c, nowIso);
+  // v9.21: סוף הגישה לתוכנית, כדי שהמנוי יתחיל ממנו. תקלה: בלי הזזה, כמו קודם.
+  let accessEnd = "";
+  const freshBuy = !prev || !DATE_RE.test(String(prev.paidUntil || "")) || prev.paidUntil < c.chargedAt;
+  if (freshBuy && deps.accessEnd && who.how !== "none") { try { accessEnd = String((await deps.accessEnd(who.email, c.phone)) || "").slice(0, 10); } catch (e) { accessEnd = ""; } }
+  const { rec, dup, newShift } = applyCharge(prev, c, nowIso, accessEnd);
   if (dup) return { status: 200, json: { ok: true, dup: true, email: who.email, paidUntil: prev.paidUntil } };
   rec.matched = who.how;
   // **את התגית מוסיף דף התשלום, v8.96.** כאן רק מסמנים שהיא קיימת, כדי שהסריקה תוריד אותה
@@ -295,6 +328,7 @@ export async function handleCharge(body, deps, nowIso) {
     // v8.99: גם מתי החיוב הבא, לשורה ביומן. בחבילה אין חיוב הבא.
     const next = recPlan(rec) === "half" ? "" : (DATE_RE.test(String(rec.lastCharge || "")) ? addMonthIso(rec.lastCharge) : "");
     try { await deps.log(who.email, { field: "sub", to: rec.paidUntil, n: rec.count, plan: recPlan(rec), next }); } catch (e) {}
+    if (newShift) { try { await deps.log(who.email, { field: "sub_shift", days: newShift, by: "מערכת" }); } catch (e) {} }
     // v9.05: חידוש אחרי ביטול, לפני שהגישה נגמרה. תגית המסלול עדיין עליה, ולכן ההוספה בדף
     // התשלום לא מפעילה את הודעת ההפעלה. כאן מסירים את "בוטל", ומסירים ומוסיפים את תגית המסלול.
     if (prev && prev.cancelledAt && !rec.cancelledAt && deps.reactivate) {
@@ -305,7 +339,12 @@ export async function handleCharge(body, deps, nowIso) {
     }
     // v9.17: החיוב הבא, רק כשזה החיוב האחרון בזמן. "מנוי - גישה עד" בקנייה נכתב בדף התשלום
     // בלבד, גם בחבילה שנייה (הוא מחשב בעצמו את ההארכה מסוף הקודמת). החלטת רון: מקור אחד.
-    if (recPlan(rec) === "monthly" && next && c.chargedAt === rec.lastCharge) await syncFields(who.email, rec, { next: ilDate(next) }, deps);
+    // v9.21, החלטת רון: "מנוי - גישה עד" בקנייה נכתב שוב כאן ולא בדף התשלום, כי רק אנחנו יודעים
+    // כמה ימים נשארו לה בתוכנית. בחבילה בכל קנייה, ובמנוי חודשי בקנייה הראשונה בלבד.
+    const f = {};
+    if (recPlan(rec) === "monthly" && next && c.chargedAt === rec.lastCharge) f.next = ilDate(next);
+    if (c.chargedAt === rec.lastCharge && (recPlan(rec) === "half" || freshBuy)) f.until = ilDate(rec.paidUntil);
+    if (Object.keys(f).length) await syncFields(who.email, rec, f, deps);
     try { await deps.bump(); } catch (e) {}
   }
   const name = [c.first, c.last].filter(Boolean).join(" ") || "(בלי שם)";
@@ -424,7 +463,7 @@ export async function cancelSub({ email, by, src }, deps, nowIso, today) {
         // v8.99: מאיפה בוטל, לסטטוס בכרטיס. "app" מהאפליקציה, "admin" מהמסך.
         x.cancelSrc = srcK;
       }
-      if (DATE_RE.test(String(j.paidUntil || "")) && j.paidUntil > (x.paidUntil || "")) x.paidUntil = j.paidUntil;
+      if (DATE_RE.test(String(j.paidUntil || "")) && shifted(j.paidUntil, x) > (x.paidUntil || "")) x.paidUntil = shifted(j.paidUntil, x);
       clampCancelled(x, day);
       x.at = nowIso;
       // התגית לוואטסאפ: פעם אחת לכל ביטול. ביטול שהגיע קודם מקארדקום כבר שלח.
@@ -537,7 +576,7 @@ export async function handleEvent(body, deps, nowIso, today) {
   const { em, rec } = hit;
   // בחבילת חצי שנה אין הוראת קבע, ואין מה לבטל או לחייב.
   if (recPlan(rec) === "half") return { status: 200, json: { ok: true, ignored: "half" } };
-  if (e.paidUntil && e.paidUntil > (rec.paidUntil || "")) rec.paidUntil = e.paidUntil;
+  if (e.paidUntil && shifted(e.paidUntil, rec) > (rec.paidUntil || "")) rec.paidUntil = shifted(e.paidUntil, rec);
   const open = subOpen(rec, day);
   let tell = false;
   if (e.kind === "cancelled") {
