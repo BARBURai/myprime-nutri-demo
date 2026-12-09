@@ -27,6 +27,7 @@ const run = (cmd) => {
   const [c, k, v] = cmd.map(String);
   if (c === "SADD") { (sets[k] = sets[k] || new Set()).add(v); return 1; }
   if (c === "SCARD") return sets[k] ? sets[k].size : 0;
+  if (c === "SUNION") { const u = new Set(); for (const kk of cmd.slice(1).map(String)) for (const m of sets[kk] || []) u.add(m); return [...u]; }
   if (c === "SETNX") { if (kv[k] === undefined) { kv[k] = v; return 1; } return 0; }
   if (c === "GET") return kv[k] === undefined ? null : kv[k];
   return null;
@@ -79,6 +80,29 @@ ok(d8.clickHalf === null && d8.cardShown === null && d8.offerOpened.auto === nul
 ok(r.out.since === "2026-12-09" && r.out.unit === "women", "since ויחידה: נשים");
 ok(!JSON.stringify(r.out).includes("@"), "שום מייל אינו יוצא מהשרת");
 ok("purchases" in d9 === false, "בלי קניות, הן מגיעות לדשבורד מדף התשלום");
+// v9.22: נשים שונות, לכל יום ולחלונות
+await ev("c@x.com", "open_auto"); await ev("c@x.com", "open_card"); await ev("a@x.com", "open_auto");
+await ev("d@x.com", "half");
+const w = (await call("GET", { contstats: "", key: "cont-key" })).out;
+const t10 = w.days[59];
+ok(t10.opened === 2, "פתחו היום: c בשתי דרכים ו-a, כלומר 2 ולא 3: " + t10.opened);
+ok(w.days.find((d) => d.day === "2026-12-09").opened === 1 && w.days.find((d) => d.day === "2026-12-08").opened === null, "פתחו ב-09.12: 1, ולפני ההתחלה null");
+ok(w.windows && w.windows["7"] && w.windows["30"] && w.windows.all, "שלושה חלונות");
+const w7 = w.windows["7"];
+ok(w7.clickHalf === 3, "חצי שנה, 7 ימים: a שני ימים נספרת פעם אחת, b, d: 3 ולא 4: " + w7.clickHalf);
+ok(w7.opened === 2 && w7.offerOpened.auto === 2 && w7.offerOpened.card === 1 && w7.offerOpened.push === 1, "פתחו ב-7 ימים: a ו-c");
+ok(w7.cardShown === 1 && w7.clickWa === 0 && w7.clickMonthly === 0, "שאר השדות");
+ok(sets["cont:ev:all:half"] && sets["cont:ev:all:half"].size === 3, "הרשימה המצטברת נשמרת");
+// מאז ההתחלה: יום שנמחק מהרשימות היומיות עדיין נספר
+NOW = new Date("2027-03-01T10:00:00Z").getTime();
+for (const k of Object.keys(sets)) if (/cont:ev:2026-/.test(k)) delete sets[k];
+await ev("e@x.com", "half");
+const wl = (await call("GET", { contstats: "", key: "cont-key" })).out.windows;
+ok(wl.all.clickHalf === 4 && wl["7"].clickHalf === 1, "אחרי 70 יום: מאז ההתחלה 4, ו-7 ימים רק e: " + JSON.stringify([wl.all.clickHalf, wl["7"].clickHalf]));
+ok(wl.all.opened === 2, "פתחו מאז ההתחלה: a ו-c");
+ok(!JSON.stringify(wl).includes("@"), "בחלונות שום מייל אינו יוצא");
+NOW = new Date("2026-12-10T10:00:00Z").getTime();
+
 down = true;
 ok((await call("GET", { contstats: "", key: "report-key" })).code === 502, "תקלה ב-Redis: 502 ולא אפסים");
 ok((await ev("a@x.com", "half")).code === 502, "תקלה ברישום: 502");

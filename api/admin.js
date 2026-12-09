@@ -46,7 +46,7 @@ async function histBuy(body, product, rp) {
 import { giftEvent, giftRetry, GIFT_TAG, GIFT_DATE_FIELD } from "./_gift.js";
 import { addDaysYmd } from "./_product.js";
 import { addMonthsYmd } from "./_product.js";
-import { SUB_HASH, SUB_PLAN_TAG_IDS, SUB_CANCEL_TAG, SUB_DECLINE_TAG, SUB_UNTIL_FIELD, SUB_NEXT_FIELD_ID, SUB_UNTIL_FIELD_ID, handleEvent as subEvent, SUB_PHOTO_LIMIT, secretOk as subSecretOk, handleCharge as subCharge, sweep as subSweep, cancelSub, selfCancel, addMonthIso as subAddMonth, payRecurringUrl, parseRec as parseSubRec, subStatus, subPhotoKey, recPlan } from "./_sub.js";
+import { SUB_HASH, SUB_PLAN_TAG_IDS, SUB_CANCEL_TAG, SUB_DECLINE_TAG, SUB_UNTIL_FIELD, SUB_NEXT_FIELD_ID, SUB_UNTIL_FIELD_ID, handleEvent as subEvent, SUB_PHOTO_LIMIT, secretOk as subSecretOk, handleCharge as subCharge, sweep as subSweep, cancelSub, selfCancel, addMonthIso as subAddMonth, payRecurringUrl, parseRec as parseSubRec, subStatus, subPhotoKey, recPlan, shifted as subShifted } from "./_sub.js";
 import { fetchPayments } from "./_payments.js";
 import { loadTargets, summary as announceSummary, sendAll as announceSend, announceLock, ANNOUNCE_TAG, ANNOUNCE_LOG, isQuietDay as announceQuiet } from "./_announce.js";
 import { cleanEmail } from "./_email.js";
@@ -151,7 +151,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "9.20";
+const ADMIN_VERSION = "9.22";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -663,6 +663,15 @@ function subDeps(RU, RT, by) {
         return a.ok ? "ok" : "failed";
       } catch (e) { return "failed"; }
     },
+    // v9.21: סוף הגישה לתוכנית, כדי שמנוי שנקנה לפניו יתחיל ממנו. קודם הרשימה של מסלולי ההמשך
+    // (מייל), ואחריה מה שנכתב למניצ'ט (טלפון). רק תאריך תקין.
+    accessEnd: async (email, phone) => {
+      const ok = (v) => /^\d{4}-\d{2}-\d{2}/.test(String(v || "")) ? String(v).slice(0, 10) : "";
+      const a = ok(await redisPost(RU, RT, ["HGET", CONT_END_KEY, String(email || "").toLowerCase()]));
+      if (a) return a;
+      const p = String(phone || "").replace(/\D/g, "").replace(/^0/, "972");
+      return p ? ok(await redisPost(RU, RT, ["HGET", END_SENT_KEY, p])) : "";
+    },
     mail: (subject, html) => sendReport(subject, html),
     log: async (email, entry) => {
       let cur = {};
@@ -1155,6 +1164,23 @@ export default async function handler(req, res) {
     if (!RU || !RT) return res.status(503).json({ ok: false, error: "no_store" });
     try { return res.status(200).json(await contStats((cmds) => redisPipe(RU, RT, cmds), israelDay(0))); }
     catch (e) { return res.status(502).json({ ok: false, error: "read_failed" }); }
+  }
+  // v9.21: תאריכי המנוי לדשבורד, לכל מייל. באותם מפתחות של המונים, קריאה בלבד. `subStart` הוא היום
+  // שבו המנוי מתחיל לתת גישה (סוף התוכנית כשקנתה לפניו), ו-`subUntil` סוף הגישה מהמנוי. **התאריך
+  // שדף התשלום מחשב אינו סוף הגישה האמיתי**, כי הוא אינו יודע כמה ימים נשארו לה בתוכנית.
+  if (req.method === "GET" && req.query.subdates !== undefined && (keyIs(reportKey) || keyIs(contKey))) {
+    if (!RU || !RT) return res.status(503).json({ ok: false, error: "no_store" });
+    try {
+      const raw = await redisPost(RU, RT, ["HGETALL", SUB_HASH]);
+      const fl = {};
+      if (Array.isArray(raw)) { for (let i = 0; i < raw.length; i += 2) fl[raw[i]] = raw[i + 1]; } else if (raw && typeof raw === "object") Object.assign(fl, raw);
+      const rows = Object.keys(fl).map((em) => {
+        const r = parseSubRec(fl[em]);
+        if (!r || !r.paidUntil) return null;
+        return { email: em, plan: recPlan(r), firstCharge: r.firstCharge || "", lastCharge: r.lastCharge || "", subStart: subShifted(r.firstCharge || "", r) || "", subUntil: r.paidUntil, shiftDays: Number(r.shift) || 0, status: subStatus(r, israelDay(0)) };
+      }).filter(Boolean).sort((a, b) => (a.firstCharge < b.firstCharge ? -1 : 1));
+      return res.status(200).json({ ok: true, count: rows.length, rows });
+    } catch (e) { return res.status(502).json({ ok: false, error: "read_failed" }); }
   }
   const me = await whoIs(key, RU, RT);
   if (!me.ok) return res.status(401).json({ ok: false, error: "unauthorized" });
@@ -2343,6 +2369,8 @@ JSON בלבד, בלי שום טקסט אחר:
         declinedAt: subRec.declinedAt || "", cancelSrc: subRec.cancelSrc || "", endedAt: subRec.endedAt || "",
         nextCharge: recPlan(subRec) === "half" || !/^\d{4}-\d{2}-\d{2}$/.test(String(subRec.lastCharge || "")) ? "" : subAddMonth(subRec.lastCharge),
         cancelledBy: subRec.cancelledBy || "", payEmail: subRec.payEmail || "", matched: subRec.matched || "",
+        // v9.21: עד מתי היא פתוחה אם מבטלים עכשיו: יום החיוב הבא, ועוד הימים שנשארו לה בתוכנית.
+        cancelUntil: recPlan(subRec) === "half" || !/^\d{4}-\d{2}-\d{2}$/.test(String(subRec.lastCharge || "")) ? "" : subShifted(subAddMonth(subRec.lastCharge), subRec),
         photoKey: subPhotoKey(pendingBySheetEmail[w.email] || w.email, subRec, today),
         // v9.08: חבילת חצי שנה שנקנתה בזמן שהוראת הקבע החודשית עוד רצה. הכפתור בכרטיס עוצר אותה.
         orderOpen: recPlan(subRec) === "half" && !!subRec.recurringId && !subRec.orderStoppedAt,

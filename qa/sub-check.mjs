@@ -700,7 +700,7 @@ console.log("\nv9.08: חיוב באמצע ביטול, חבילה עם הוראה
   // v9.17: "מנוי - חיוב הבא" בכל חיוב חודשי, ריקון בביטול ובחיוב שנכשל, וסוף חדש בחבילה שנייה
   let f = fakeDeps();
   await handleCharge({ ...GOOD, email: "reg@x.com", chargedAt: "2026-12-08", paidUntil: "2027-01-23", rowId: "n1" }, f, NOW);
-  check("v9.17: חיוב חודשי כותב חיוב הבא, יום החיוב ועוד חודש", JSON.stringify(f.st.fields) === JSON.stringify([["972541234567", { next: "08.01.2027" }]]), JSON.stringify(f.st.fields));
+  check("v9.17: חיוב חודשי כותב חיוב הבא, ו-v9.21 בקנייה הראשונה גם גישה עד", JSON.stringify(f.st.fields) === JSON.stringify([["972541234567", { next: "08.01.2027", until: "23.01.2027" }]]), JSON.stringify(f.st.fields));
   await handleCharge({ ...GOOD, email: "reg@x.com", chargedAt: "2027-01-08", paidUntil: "2027-02-23", rowId: "n2" }, f, NOW);
   check("v9.17: והחיוב השני מעדכן אותו", f.st.fields.length === 2 && f.st.fields[1][1].next === "08.02.2027", JSON.stringify(f.st.fields));
   await handleCharge({ ...GOOD, email: "reg@x.com", chargedAt: "2026-12-20", paidUntil: "2027-02-04", rowId: "n0" }, f, NOW);
@@ -735,9 +735,75 @@ console.log("\nv9.08: חיוב באמצע ביטול, חבילה עם הוראה
   // חבילה: ראשונה אינה כותבת (דף התשלום כותב), שנייה שהוארכה כותבת את הסוף החדש
   const h = fakeDeps();
   await handleCharge({ ...GOOD, email: "reg@x.com", product: "half-299", rowId: "hh1", chargedAt: "2026-12-07", paidUntil: "2027-06-07" }, h, NOW);
-  check("v9.17: חבילה ראשונה אינה נוגעת בשדות", !h.st.fields);
+  check("v9.21: חבילה ראשונה כותבת גישה עד, ולא חיוב הבא", JSON.stringify(h.st.fields) === JSON.stringify([["972541234567", { until: "07.06.2027" }]]), JSON.stringify(h.st.fields));
   await handleCharge({ ...GOOD, email: "reg@x.com", product: "half-299", rowId: "hh2", chargedAt: "2027-05-20", paidUntil: "2027-11-20" }, h, NOW);
-  check("v9.17: חבילה שנייה אינה נוגעת בשדות. דף התשלום הוא המקור היחיד", !h.st.fields, JSON.stringify(h.st.fields));
+  check("v9.21: חבילה שנייה כותבת את הסוף שהוארך מסוף הקודמת", h.st.fields.length === 2 && h.st.fields[1][1].until === "07.12.2027", JSON.stringify(h.st.fields));
+}
+
+// ===== v9.21: המנוי מתחיל בסוף התוכנית =====
+console.log("\nv9.21: מנוי שנקנה לפני סוף התוכנית מתחיל ממנו\n");
+{
+  const { shiftDays, shifted, addDaysIso, SHIFT_MAX } = await import("../api/_sub.js");
+  check("ימים שנשארו: 13.12 פחות 07.12 הם 6", shiftDays("2026-12-13", "2026-12-07") === 6);
+  check("סוף שכבר עבר: 0", shiftDays("2026-12-01", "2026-12-07") === 0);
+  check("בלי תאריך: 0", shiftDays("", "2026-12-07") === 0 && shiftDays("nf:x", "2026-12-07") === 0);
+  check("תקרה של 120", shiftDays("2028-01-01", "2026-12-07") === SHIFT_MAX);
+  check("מעבר חודש ושנה", addDaysIso("2027-12-30", 5) === "2028-01-04" && shifted("2027-06-07", { shift: 6 }) === "2027-06-13");
+  check("רשומה בלי shift לא זזה", shifted("2027-06-07", {}) === "2027-06-07");
+  const mk = (end) => { const x = fakeDeps(); x.accessEnd = async () => end; return x; };
+  // חבילה: 4 הקונות האמיתיות
+  for (const [bought, until, days] of [["2026-12-07", "2027-06-07", 6], ["2026-12-08", "2027-06-08", 5], ["2026-12-09", "2027-06-09", 4]]) {
+    const x = mk("2026-12-13");
+    const out = await handleCharge({ ...GOOD, email: "reg@x.com", product: "half-299", rowId: "s" + bought, chargedAt: bought, paidUntil: until, recurringId: "" }, x, NOW);
+    const rec = JSON.parse(x.st.hash[SUB_HASH]["reg@x.com"]);
+    check("חבילה שנקנתה ב-" + bought + ": פתוחה עד 13.06.2027, נוספו " + days, out.json.paidUntil === "2027-06-13" && rec.shift === days, JSON.stringify([out.json.paidUntil, rec.shift]));
+    check("ושורה ביומן sub_shift", x.st.logs.some((l) => l[1] === "sub_shift"));
+    check("ומניצ'ט מקבל את התאריך עם הימים", x.st.fields[0][1].until === "13.06.2027");
+  }
+  // אחרי סוף התוכנית: כלום לא זז
+  let x = mk("2026-12-01");
+  let out = await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "late", chargedAt: "2026-12-07", paidUntil: "2027-01-22" }, x, NOW);
+  check("קנתה אחרי סוף התוכנית: בלי הזזה ובלי שורה ביומן", out.json.paidUntil === "2027-01-22" && !x.st.logs.some((l) => l[1] === "sub_shift"));
+  // אין מקור לסוף התוכנית, או שהוא נופל
+  x = fakeDeps(); x.accessEnd = async () => { throw new Error("down"); };
+  out = await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "dn", chargedAt: "2026-12-07", paidUntil: "2027-01-22" }, x, NOW);
+  check("תקלה בקריאת סוף התוכנית: החיוב נשמר כמו קודם", out.status === 200 && out.json.paidUntil === "2027-01-22");
+  // מי שלא נמצאה אצלנו: לא שואלים
+  x = fakeDeps(); let asked = 0; x.accessEnd = async () => { asked++; return "2026-12-13"; };
+  out = await handleCharge({ ...GOOD, email: "nobody@x.com", phone: "0599999999", rowId: "nb", chargedAt: "2026-12-07", paidUntil: "2027-01-22" }, x, NOW);
+  check("מי שאינה רשומה: בלי הזזה", asked === 0 && out.json.paidUntil === "2027-01-22");
+  // מנוי חודשי: קנייה, חיוב שני, ביטול
+  x = mk("2026-12-13");
+  await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "m1", chargedAt: "2026-12-07", paidUntil: "2027-01-22", recurringId: 777 }, x, NOW);
+  let rec = JSON.parse(x.st.hash[SUB_HASH]["reg@x.com"]);
+  check("מנוי חודשי: נוספו 6 ימים לסוף הגישה", rec.paidUntil === "2027-01-28" && rec.shift === 6, rec.paidUntil);
+  check("ויום החיוב הבא לא זז", x.st.fields[0][1].next === "07.01.2027", JSON.stringify(x.st.fields));
+  await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "m2", chargedAt: "2027-01-07", paidUntil: "2027-02-22", recurringId: 777 }, x, NOW);
+  rec = JSON.parse(x.st.hash[SUB_HASH]["reg@x.com"]);
+  check("חיוב שני: הימים נשמרים ולא נספרים שוב", rec.paidUntil === "2027-02-28" && rec.shift === 6, rec.paidUntil);
+  check("ושורת sub_shift אחת בלבד", x.st.logs.filter((l) => l[1] === "sub_shift").length === 1);
+  await cancelSub({ email: "reg@x.com", by: "טלי" }, Object.assign(x, { pay: async () => ({ status: 200, json: { ok: true, paidUntil: "2027-02-22" } }) }), NOW, "2027-01-20");
+  rec = JSON.parse(x.st.hash[SUB_HASH]["reg@x.com"]);
+  check("ביטול: פתוחה עד יום החיוב הבא ועוד הימים", rec.paidUntil === "2027-02-13", rec.paidUntil);
+  // ביטול מקארדקום
+  x = mk("2026-12-13");
+  await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "k1", chargedAt: "2026-12-07", paidUntil: "2027-01-22", recurringId: 888 }, x, NOW);
+  await handleEvent({ event: "cancelled", email: "reg@x.com", recurringId: "888", paidUntil: "2027-01-22" }, x, NOW, "2026-12-20");
+  rec = JSON.parse(x.st.hash[SUB_HASH]["reg@x.com"]);
+  check("ביטול בקארדקום: 07.01 ועוד 6 ימים", rec.paidUntil === "2027-01-13", rec.paidUntil);
+  // חיוב שנכשל: 15 ימי החסד ועוד הימים
+  x = mk("2026-12-13");
+  await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "d1", chargedAt: "2026-12-07", paidUntil: "2027-01-22", recurringId: 999 }, x, NOW);
+  await handleEvent({ event: "declined", email: "reg@x.com", recurringId: "999", paidUntil: "2027-01-22" }, x, NOW, "2027-01-08");
+  rec = JSON.parse(x.st.hash[SUB_HASH]["reg@x.com"]);
+  check("חיוב שנכשל: ימי החסד נשמרים, ועוד הימים", rec.paidUntil === "2027-01-28", rec.paidUntil);
+  // קנייה מחדש אחרי שהמנוי הקודם נגמר: נספר מחדש
+  x = mk("2026-12-13");
+  await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "o1", chargedAt: "2026-12-07", paidUntil: "2027-01-22", recurringId: 1 }, x, NOW);
+  x.accessEnd = async () => "2026-12-13";
+  await handleCharge({ ...GOOD, email: "reg@x.com", rowId: "first-o2", chargedAt: "2027-03-01", paidUntil: "2027-04-16", recurringId: "" }, x, NOW);
+  rec = JSON.parse(x.st.hash[SUB_HASH]["reg@x.com"]);
+  check("קנייה חדשה אחרי שהמנוי נגמר: בלי הימים הישנים", rec.paidUntil === "2027-04-16" && !rec.shift, JSON.stringify([rec.paidUntil, rec.shift]));
 }
 
 console.log(`\n${pass} עברו, ${fail} נכשלו\n`);
