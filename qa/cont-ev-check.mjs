@@ -21,7 +21,7 @@ globalThis.Date = class extends RealDate {
   static now() { return NOW; }
 };
 
-const sets = {}, kv = {};
+const sets = {}, kv = {}, hashes = {};
 let down = false;
 const run = (cmd) => {
   const [c, k, v] = cmd.map(String);
@@ -30,6 +30,7 @@ const run = (cmd) => {
   if (c === "SUNION") { const u = new Set(); for (const kk of cmd.slice(1).map(String)) for (const m of sets[kk] || []) u.add(m); return [...u]; }
   if (c === "SETNX") { if (kv[k] === undefined) { kv[k] = v; return 1; } return 0; }
   if (c === "GET") return kv[k] === undefined ? null : kv[k];
+  if (c === "HGETALL") { const h = hashes[k] || {}; return Object.entries(h).flat(); }
   return null;
 };
 globalThis.fetch = async (url, opt) => {
@@ -42,7 +43,7 @@ globalThis.fetch = async (url, opt) => {
 };
 
 const { default: handler } = await import("../api/admin.js");
-const { CONT_EVS, validEv } = await import("../api/_contev.js");
+const { CONT_EVS, validEv, day70List, day70Counts, addDay70 } = await import("../api/_contev.js");
 async function call(method, query, body, headers = {}) {
   let code = 0, out = null;
   await handler({ method, query, body, headers }, { setHeader() {}, status: (c) => { code = c; return { json: (j) => { out = j; }, send: (j) => { out = j; } }; } });
@@ -124,6 +125,46 @@ ok((await call("GET", { contstats: "", key: "cont-key" })).code === 401, "בלי
 ok((await call("GET", { contstats: "", key: "" })).code === 401, "בלי המשתנה, מפתח ריק אינו פותח");
 ok((await call("GET", { contstats: "", key: "report-key" })).code === 200, "ומפתח הדוח ממשיך לעבוד");
 process.env.CONTSTATS_KEY = "cont-key";
+
+// v9.23: נשים שהגיעו ליום 70
+{
+  const W = (o) => ({ newApp: true, start: "2026-09-27", solo: 10, state: {}, ...o });
+  const list = day70List([
+    W({}),                                   // סמארט, יום 70 = 2026-12-05
+    W({ solo: 0, start: "2026-10-04" }),     // 360, יום 70 = 2026-12-12
+    W({ cancelled: true }), W({ blocked: true }), W({ frozen: true }),
+    W({ state: { reason: "cancelled" } }), W({ state: { product: "glow" } }),
+    W({ newApp: false }), W({ start: "" }), W({ solo: 6 }), W({ solo: 12 }),
+  ]);
+  ok(list.length === 2, "רק סמארט ו-360 פעילות באפליקציה החדשה: " + list.length);
+  ok(list[0].d70 === "2026-12-05" && list[0].track === "smart", "יום 70 הוא ההתחלה ועוד 69 ימים");
+  ok(list[1].d70 === "2026-12-12" && list[1].track === "360", "360 בנפרד");
+  const c = day70Counts(list, "2026-12-01", "2026-12-09");
+  ok(c.reachedDay70 === 1 && c.reachedDay70Smart === 1 && c.reachedDay70_360 === 0, "יום 70 עתידי אינו נספר");
+  ok(day70Counts(list, "", "2026-12-31").reachedDay70 === 2, "בלי תחילה: כל מי שהגיעה עד הסוף");
+  ok(day70Counts(list, "2026-12-06", "2026-12-09").reachedDay70 === 0, "לפני החלון אינו נספר");
+  const st = { today: "2026-12-09", since: "2026-12-07", days: [{ day: "2026-12-05" }, { day: "2026-12-09" }], windows: { "7": {}, "30": {}, all: {} } };
+  addDay70(st, list);
+  ok(st.days[0].reachedDay70 === 1 && st.days[1].reachedDay70 === 0, "לכל יום");
+  ok(st.windows["7"].reachedDay70 === 1 && st.windows.all.reachedDay70 === 0 && st.windows.allTime.reachedDay70 === 1, "חלונות: all מ-since, ו-allTime בלי תחילה");
+  const st2 = { today: "2026-12-09", since: null, days: [{ day: "2026-12-09" }], windows: { "7": {}, "30": {}, all: {} } };
+  addDay70(st2, null);
+  ok(st2.days[0].reachedDay70 === null && st2.windows.allTime.reachedDay70Smart === null, "בלי רשימה: null ולא 0");
+  const r = await call("GET", { contstats: "", key: "cont-key" });
+  ok(r.code === 200 && r.out && "reachedDay70" in r.out.windows["7"] && r.out.windows.allTime, "התשובה כוללת את השדות, והמונים עדיין 200 כשהרשימה לא נבנתה");
+}
+// v9.23: המייל ששילמה בו ב-?subdates
+{
+  hashes["admin:subs"] = {
+    "reg@x.com": JSON.stringify({ paidUntil: "2027-06-13", firstCharge: "2026-12-01", lastCharge: "2026-12-01", payEmail: "Other@Y.com", plan: "half" }),
+    "same@x.com": JSON.stringify({ paidUntil: "2027-06-13", firstCharge: "2026-12-02", lastCharge: "2026-12-02", payEmail: "same@x.com", plan: "half" }),
+  };
+  const r = await call("GET", { subdates: "", key: "cont-key" });
+  const by = Object.fromEntries(((r.out && r.out.rows) || []).map((x) => [x.email, x]));
+  ok(r.code === 200 && by["reg@x.com"] && by["reg@x.com"].payEmail === "other@y.com", "payEmail כשהמייל ששילמה בו שונה");
+  ok(by["same@x.com"] && by["same@x.com"].payEmail === "", "וריק כשהוא זהה");
+  ok(!JSON.stringify(r.out).match(/phone/i), "בלי טלפון בתשובה");
+}
 
 // האפליקציה
 const { readFileSync } = await import("node:fs");

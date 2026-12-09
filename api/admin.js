@@ -51,7 +51,7 @@ import { fetchPayments } from "./_payments.js";
 import { loadTargets, summary as announceSummary, sendAll as announceSend, announceLock, ANNOUNCE_TAG, ANNOUNCE_LOG, isQuietDay as announceQuiet } from "./_announce.js";
 import { cleanEmail } from "./_email.js";
 import { endSync, END_SENT_KEY, MC_END_FIELD, APP_TAG, contPushTargets, CONT_END_KEY } from "./_endsync.js";
-import { validEv as contValidEv, recordEv as contRecord, contStats } from "./_contev.js";
+import { validEv as contValidEv, recordEv as contRecord, contStats, day70List, addDay70 } from "./_contev.js";
 
 async function redis(base, token, ...args) {
   const r = await fetch(`${base}/${args.map(encodeURIComponent).join("/")}`, {
@@ -151,7 +151,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "9.22";
+const ADMIN_VERSION = "9.23";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -1162,8 +1162,19 @@ export default async function handler(req, res) {
   const keyIs = (k) => !!k && repKey.length === k.length && repKey === k;
   if (req.method === "GET" && req.query.contstats !== undefined && (keyIs(reportKey) || keyIs(contKey))) {
     if (!RU || !RT) return res.status(503).json({ ok: false, error: "no_store" });
-    try { return res.status(200).json(await contStats((cmds) => redisPipe(RU, RT, cmds), israelDay(0))); }
+    let stats;
+    try { stats = await contStats((cmds) => redisPipe(RU, RT, cmds), israelDay(0)); }
     catch (e) { return res.status(502).json({ ok: false, error: "read_failed" }); }
+    // v9.23: נשים שהגיעו ליום 70, מאותה רשימה של מסך הניהול. תקלה בבנייה אינה מפילה את המונים,
+    // והשדות האלה בלבד חוזרים null.
+    let list = null;
+    try {
+      let body = null;
+      const fake = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { body = b; return this; }, setHeader() {}, end() {} };
+      if (process.env.ADMIN_KEY) await handler({ method: "GET", query: { key: process.env.ADMIN_KEY }, headers: {}, __endsync: true }, fake);
+      if (body && body.ok && Array.isArray(body.women)) list = day70List(body.women);
+    } catch (e) { list = null; }
+    return res.status(200).json(addDay70(stats, list));
   }
   // v9.21: תאריכי המנוי לדשבורד, לכל מייל. באותם מפתחות של המונים, קריאה בלבד. `subStart` הוא היום
   // שבו המנוי מתחיל לתת גישה (סוף התוכנית כשקנתה לפניו), ו-`subUntil` סוף הגישה מהמנוי. **התאריך
@@ -1177,7 +1188,7 @@ export default async function handler(req, res) {
       const rows = Object.keys(fl).map((em) => {
         const r = parseSubRec(fl[em]);
         if (!r || !r.paidUntil) return null;
-        return { email: em, plan: recPlan(r), firstCharge: r.firstCharge || "", lastCharge: r.lastCharge || "", subStart: subShifted(r.firstCharge || "", r) || "", subUntil: r.paidUntil, shiftDays: Number(r.shift) || 0, status: subStatus(r, israelDay(0)) };
+        return { email: em, plan: recPlan(r), firstCharge: r.firstCharge || "", lastCharge: r.lastCharge || "", subStart: subShifted(r.firstCharge || "", r) || "", subUntil: r.paidUntil, shiftDays: Number(r.shift) || 0, status: subStatus(r, israelDay(0)), payEmail: (r.payEmail && String(r.payEmail).toLowerCase() !== em) ? String(r.payEmail).toLowerCase() : "" };
       }).filter(Boolean).sort((a, b) => (a.firstCharge < b.firstCharge ? -1 : 1));
       return res.status(200).json({ ok: true, count: rows.length, rows });
     } catch (e) { return res.status(502).json({ ok: false, error: "read_failed" }); }

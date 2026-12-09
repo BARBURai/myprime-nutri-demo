@@ -86,3 +86,44 @@ export async function contStats(pipe, today, days = CONT_DAYS) {
   }
   return { ok: true, today, since, unit: "women", days: rows, windows };
 }
+
+// v9.23, בקשת הדשבורד באישור רון: המכנה לערך לקוח מהמנויות. נשים שיום 70 בתוכנית שלהן נפל
+// בכל יום. **מאותה רשימה של מסך הניהול**, ולכן `start` כבר מוזז בהקפאה. סמארט (סולו 10) ו-360
+// (בלי סולו) בלבד, באפליקציה החדשה. בחוץ: מי שביטלה או סומנה "ביטול בתהליך" (אין לנו תאריך
+// ביטול, ולכן כל מי שביטלה יוצאת), מי שבהקפאה עכשיו, וקונת Glow לבדו. רק מספרים יוצאים.
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+const plusDays = (ymd, n) => { const d = new Date(`${ymd}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+export function day70List(women) {
+  const out = [];
+  for (const w of women || []) {
+    if (!w || !w.newApp || !YMD.test(String(w.start || ""))) continue;
+    const st = w.state || {};
+    if (w.cancelled || st.reason === "cancelled" || w.blocked || w.frozen || st.product === "glow") continue;
+    const solo = Number(w.solo) || 0;
+    const track = solo === 10 ? "smart" : solo === 0 ? "360" : "";
+    if (!track) continue;
+    out.push({ d70: plusDays(String(w.start), 69), track });
+  }
+  return out;
+}
+export function day70Counts(list, from, to) {
+  const n = { reachedDay70: 0, reachedDay70Smart: 0, reachedDay70_360: 0 };
+  for (const x of list) {
+    if (x.d70 > to || (from && x.d70 < from)) continue;
+    n.reachedDay70++;
+    if (x.track === "smart") n.reachedDay70Smart++; else n.reachedDay70_360++;
+  }
+  return n;
+}
+// מוסיף לתשובת `contStats` את השדות. `list` הוא null כשהרשימה לא נבנתה, ואז השדות null.
+export function addDay70(stats, list) {
+  const nul = { reachedDay70: null, reachedDay70Smart: null, reachedDay70_360: null };
+  const c = (from, to) => (list ? day70Counts(list, from, to) : nul);
+  for (const r of stats.days) Object.assign(r, c(r.day, r.day));
+  const t = stats.today;
+  Object.assign(stats.windows["7"], c(backDays(t, 6), t));
+  Object.assign(stats.windows["30"], c(backDays(t, 29), t));
+  Object.assign(stats.windows.all, c(stats.since || backDays(t, 69), t));
+  stats.windows.allTime = c("", t);
+  return stats;
+}
