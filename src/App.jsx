@@ -218,7 +218,14 @@ function computeTargets(profile) {
   const floored = raw < KCAL_FLOOR;
   // החלבון לפי המשקל האחרון שדווח, ולא לפי משקל הרישום. v8.33, החלטת רון: אצל מי
   // שירדה הרבה היעד נשאר קפוא גבוה מ-1.6 לק״ג. היעד הקלורי לא זז בגלל זה.
-  const protein = Math.round(PROTEIN_PER_KG * (profile.proteinKg || profile.weightKg));
+  // תקרה של 110 גרם, v9.24. ענת: "מספיק שתגיעי עד 110 גרם ליום", כך כתוב בהודעת
+  // הבוקר של שבוע 3 יום 4. **רק למחזורים מ-13.12.2026**, החלטת רון: אישה שכבר
+  // בתוכנית לא רואה את היעד שלה משתנה באמצע. הקבועים כאן ולא בראש הקובץ, כי כמה
+  // בדיקות ב-qa מושכות את computeTargets לבדה ואת הקבועים שלה לפי שם.
+  const PROTEIN_CAP_G = 110, PROTEIN_CAP_FROM = "2026-12-13";
+  const proteinRaw = Math.round(PROTEIN_PER_KG * (profile.proteinKg || profile.weightKg));
+  const protein = profile.startDate && String(profile.startDate).slice(0, 10) >= PROTEIN_CAP_FROM
+    ? Math.min(PROTEIN_CAP_G, proteinRaw) : proteinRaw;
   const fat = Math.round(FAT_PER_KG * profile.weightKg);
   const carbKcal = Math.max(0, targetKcal - protein * 4 - fat * 9);
   const carbs = Math.round(carbKcal / 4);
@@ -787,7 +794,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-const VERSION = "9.23";
+const VERSION = "9.24";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
