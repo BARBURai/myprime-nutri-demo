@@ -250,7 +250,7 @@ function BunnyPlayer({ videoId, C, font, onReach80, onStart }) {
         הזאת יושבת מתחת לכל סרטון, כי ההדרכה מוצגת פעם אחת ביום הראשון והבעיה
         קורית בשבוע השלישי. */}
     <div style={{ fontSize: 14, color: C.sub, marginBottom: 10, display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap", lineHeight: 1.6 }}>
-      <span><b>אין קול?</b> הקישי פעם אחת על הסרטון, ואז פעם אחת על</span><VolumeX size={15} /><span>או על בורר הקול שנמצא בפס שלידו.</span>
+      <span><b>אין קול?</b> הגבירי בכפתורי הקול שבצד הטלפון. אם עדיין שקט, הקישי פעם אחת על הסרטון ואז על</span><VolumeX size={15} /><span>.</span>
     </div>
     <div ref={boxRef} style={box}><iframe ref={iframeRef} src={url} loading="lazy" allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture" allowFullScreen style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: "none" }} title="סרטון" /></div>
   </>);
