@@ -3273,9 +3273,29 @@ const CHECKS = [
         await page.getByRole("button", { name: "כן, כל השבוע" }).click();
         const next = async () => { await page.getByRole("button", { name: "המשך", exact: true }).last().click(); await page.waitForTimeout(400); };
         await next(); // אל המטרה
-        // משקל רצוי: 5 ק״ג פחות. בלי זה ברירת המחדל היא המשקל הנוכחי, והמסך כותב "שמירה".
+        // v9.31: בלי משקל רצוי אין "המשך", והשדה מתחיל ריק.
+        if (!(await page.locator("text=משקל רצוי").count())) bad.push("השדה משקל רצוי לא מוצג");
+        await next();
+        if (!(await page.locator("text=יש לבחור משקל רצוי").count())) bad.push("המשך בלי משקל רצוי לא עצר אותה");
+        if (!(await page.locator("text=מה המטרה שלך").count())) bad.push("המשך בלי משקל רצוי העביר אותה הלאה");
         const minus = page.locator("button:has(svg.lucide-minus)").first();
         for (let i = 0; i < 10; i++) await minus.click({ timeout: 3000 }).catch(() => {});
+        if (await page.locator("text=יש לבחור משקל רצוי").count()) bad.push("השורה האדומה נשארה אחרי שבחרה");
+        // ומשקל רצוי שכבר לא מתאים, אחרי תיקון המשקל, מתרוקן.
+        if (age === 55) {
+          await page.locator("button:has(svg.lucide-chevron-right)").last().click();
+          await page.waitForTimeout(300);
+          await page.locator('input[type="number"]').nth(2).fill("56");
+          await next();
+          await next();
+          if (!(await page.locator("text=יש לבחור משקל רצוי").count())) bad.push("אחרי שירדה במשקל מתחת ליעד, היעד הישן נשאר");
+          await page.locator('input[type="number"]').count();
+          await page.locator("button:has(svg.lucide-chevron-right)").last().click();
+          await page.waitForTimeout(300);
+          await page.locator('input[type="number"]').nth(2).fill(String(w));
+          await next();
+          for (let i = 0; i < 10; i++) await minus.click({ timeout: 3000 }).catch(() => {});
+        }
         await next(); // אל התזונה
         await next();
         const ok = page.getByRole("button", { name: /אישור|כן|המשך/ });
