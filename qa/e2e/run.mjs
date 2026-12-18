@@ -179,6 +179,29 @@ const record = (device, name, ok, detail, skip) => {
 
 const CHECKS = [
   {
+    // v9.28: שקופית הקול בהדרכה הראשונה. שתי הסיבות מודגשות, התמונה החדשה בלי הפס, והטקסט
+    // נכנס כולו במסך עם הכפתורים, גם בטלפון הקטן.
+    name: "שקופית הקול בהדרכה: שתי הסיבות, בלי בורר הקול, ונכנסת למסך",
+    async run(browser, device) {
+      const { context, page, errors } = await openApp(browser, device, { startDate: TODAY });
+      const bad = [];
+      await page.locator('[data-tut="onboardcard"]').click();
+      await page.waitForTimeout(500);
+      for (let k = 0; k < 4; k++) { await page.locator("button", { hasText: /הבא|המשך/ }).last().click(); await page.waitForTimeout(250); }
+      const img = await page.locator('img[src="/pdf/onboard-sound-2.jpg"]').count();
+      if (!img) bad.push("אין את התמונה החדשה");
+      for (const t of ["אין קול?", "1. עוצמת הקול בטלפון נמוכה מדי.", "2. הסרטון מושתק."]) if (!(await page.locator(`b:has-text("${t}")`).count())) bad.push("לא מודגש: " + t);
+      if (await page.locator("text=בורר הקול").count()) bad.push("בורר הקול מוזכר");
+      const vh = page.viewportSize().height;
+      const txt = await page.locator('p:has(b:has-text("2. הסרטון מושתק."))').boundingBox();
+      const btn = await page.locator("button", { hasText: /הבא|המשך/ }).last().boundingBox();
+      if (!txt || txt.y + txt.height > vh || !btn || btn.y + btn.height > vh) bad.push(`יוצא מהמסך: טקסט ${txt && Math.round(txt.y + txt.height)} כפתור ${btn && Math.round(btn.y + btn.height)} מתוך ${vh}`);
+      await page.screenshot({ path: `/tmp/claude-0/s/565866351907/scratchpad/sound-${device.name || "d"}.png` }).catch(() => {});
+      await context.close();
+      return { ok: bad.length === 0 && errors.length === 0, detail: bad.length ? bad.join(" · ") : `שגיאות ${errors.length ? errors[0].slice(0, 40) : "אין"}` };
+    },
+  },
+  {
     // v9.03: אחרי שבוע 10, "אחרי 10 השבועות" לסמארט ולמנויות, ו"שלב הליווי הסתיים" ל-360 בלי מנוי.
     name: "אחרי שבוע 10: הנוסח לפי המסלול והמנוי",
     async run(browser, device) {
@@ -2820,6 +2843,31 @@ const CHECKS = [
       const empty = await page.locator("[data-faq-empty]").innerText().catch(() => "");
       if (!empty.startsWith("לא נמצאה שאלה מתאימה.")) bad.push("ריק: " + empty.slice(0, 30));
       if (!(await page.locator('[data-faq-empty] a[href="https://wa.me/972547304177"]').count())) bad.push("אין קישור וואטסאפ בריק");
+      // v9.27: שתי אותיות מוצאות לפי כותרת, ושתי אותיות בלי תוצאה מבקשות עוד אותיות ולא "לא נמצא".
+      await s.fill("מח");
+      await page.waitForTimeout(300);
+      const pc = await page.locator("[data-faq-item]").first().innerText().catch(() => "");
+      if (!pc.startsWith("אפשר להשתמש באפליקציה גם מהמחשב")) bad.push("מח: " + pc.slice(0, 30));
+      await page.locator("[data-faq-item]").first().click();
+      await page.waitForTimeout(300);
+      if (!(await page.locator("b:has-text('חשוב לדעת: מה שמזינים ביומן')").count())) bad.push("חשוב לדעת אינו מודגש");
+      await s.fill("צז");
+      await page.waitForTimeout(300);
+      const short = await page.locator("[data-faq-empty]").innerText().catch(() => "");
+      if (short.trim() !== "כדאי להקליד עוד כמה אותיות.") bad.push("קצר: " + short.slice(0, 40));
+      // v9.28: שתי הסיבות לקול מודגשות גם בזמן חיפוש, ובורר הקול כבר לא מוזכר.
+      await s.fill("אין קול");
+      await page.waitForTimeout(300);
+      await page.locator("[data-faq-item]").first().click();
+      await page.waitForTimeout(300);
+      for (const t of ["1. עוצמת הקול בטלפון נמוכה מדי.", "2. הסרטון מושתק."]) if (!(await page.locator(`[data-faq-item] b:has-text("${t}")`).count())) bad.push("לא מודגש: " + t);
+      if (await page.locator("text=בורר הקול").count()) bad.push("בורר הקול עדיין מוזכר");
+      // v9.29: סמל הרמקול מוצג בתשובה, גם בזמן חיפוש.
+      if (!(await page.locator("[data-faq-item] [data-mute-icon] svg").count())) bad.push("אין סמל רמקול בתשובה");
+      await s.fill("אימון");
+      await page.waitForTimeout(300);
+      const tr = await page.locator("[data-faq-item]").first().innerText().catch(() => "");
+      if (!tr.startsWith("איך אני יודעת מתי נכון")) bad.push("אימון: " + tr.slice(0, 30));
       await page.locator('button[aria-label="ניקוי"]').click();
       await page.waitForTimeout(300);
       const back = await page.locator("[data-faq-item]").count();
