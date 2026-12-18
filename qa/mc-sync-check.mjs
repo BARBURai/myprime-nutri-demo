@@ -496,6 +496,9 @@ async function stageA(sheetCells, serverCells, opts = {}) {
   ck("**ושורה בשרת בלי תאריך התחלה אינה שולפת תאריך משדה אחר**", strictOnly.allowed === false && strictOnly.reason === "not_registered", strip(strictOnly));
   const startDiff = await stageA({}, { [START]: older + " 12:00:00" });
   ck("**תאריך ההתחלה הוא של השרת**", startDiff.startDate === older, strip(startDiff));
+  // v9.25, רעות (05.12): בגיליון נשאר התאריך הישן, והשרת קיבל ממניצ'ט את החדש. השער האמיתי נותן את של השרת.
+  const reut = await stageA({ [START]: older + " 12:00:00" }, { [START]: sunday + " 12:00:00" });
+  ck("**v9.25: תאריך ישן בגיליון, חדש בשרת: השער נותן את של השרת (רעות)**", reut.allowed === true && reut.startDate === sunday, strip(reut));
   const noStart = await stageA({}, { [START]: "", "PERSONAL WEBINAR DATE AND TIME": older + " 20:00:00" });
   ck("**שורה בשרת בלי תאריך (המקרה של ora): התאריך של הגיליון**, ולא תאריך משדה אחר", noStart.allowed === true && noStart.startDate === sunday, strip(noStart));
   delete process.env.MC_SYNC_SECRET;
@@ -530,7 +533,9 @@ async function stageA(sheetCells, serverCells, opts = {}) {
   ck("mergeServer: תאריך ההתחלה של השרת", mergeServer(base0, { ...base0, start: older }, endOf, 0).start === older);
   ck("mergeServer: שרת בלי תאריך משאיר את של הגיליון", mergeServer(base0, { ...base0, start: null }, endOf, 0).start === sunday);
   ck("mergeServer: v7.91 ביטול באחד מספיק", mergeServer({ ...base0, cancelled: true }, base0, endOf, 0).cancelled === true && mergeServer(base0, { ...base0, cancelled: true }, endOf, 0).cancelled === true && mergeServer(base0, base0, endOf, 0).cancelled === false);
-  ck("mergeServer: v7.91 החלון שנגמר קודם קובע, בשני הכיוונים", (() => { const a = mergeServer({ ...base0, solo: 0 }, { ...base0, solo: 10 }, endOf, 1.5), b = mergeServer({ ...base0, solo: 10 }, { ...base0, solo: 0 }, endOf, 1.5); return a.solo === 10 && a.disagree === true && b.solo === 10 && b.disagree === true; })());
+  // v9.25: התאריך והמסלול של השרת קובעים, גם כשהחלון לפי הגיליון נגמר קודם. ואי ההסכמה ממשיכה להירשם.
+  ck("mergeServer: v9.25 התאריך והמסלול של השרת קובעים בשני הכיוונים, ואי ההסכמה נרשמת", (() => { const a = mergeServer({ ...base0, solo: 0 }, { ...base0, solo: 10 }, endOf, 1.5), b = mergeServer({ ...base0, solo: 10 }, { ...base0, solo: 0 }, endOf, 1.5); return a.solo === 10 && a.disagree === true && b.solo === 0 && b.disagree === true; })());
+  ck("mergeServer: v9.25 תאריך ישן בגיליון אינו גובר על תאריך חדש בשרת (רעות)", mergeServer({ ...base0, start: older }, base0, endOf, 0).start === sunday);
   ck("mergeServer: בלי גיליון אין כלום, גם כשבשרת יש", mergeServer(null, base0, endOf) === null);
 }
 {
