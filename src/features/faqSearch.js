@@ -68,9 +68,11 @@ function words(text) {
   return norm(text).split(" ").filter(Boolean).map((w) => ({ w, v: variants(w) }));
 }
 
-function matchWord(qv, t, strict) {
+// v9.27: בכותרת של שאלה, השלמה כבר משתי אותיות, כדי ש"מח" ימצא את "מהמחשב". רון: מי שמקלידה
+// שתי אותיות ומקבלת "לא נמצא" עלולה להתייאש. בגוף התשובה נשאר שלוש, אחרת כמעט כל תשובה נמצאת.
+function matchWord(qv, t, strict, title) {
   if (t.v.includes(qv)) return 2;
-  if (qv.length >= (strict ? 4 : 3) && t.v.some((d) => d.startsWith(qv))) return 1.5;
+  if (qv.length >= (strict ? 4 : title ? 2 : 3) && t.v.some((d) => d.startsWith(qv))) return 1.5;
   return 0;
 }
 
@@ -89,7 +91,7 @@ export function searchFaq(items, raw) {
     for (const alts of exp) {
       let best = 0;
       for (const [v, wgt] of alts) {
-        for (const t of tq) { const m = matchWord(v, t, wgt < 1); if (m) { best = Math.max(best, m * wgt * 3); qHits.add(t.w); } }
+        for (const t of tq) { const m = matchWord(v, t, wgt < 1, true); if (m) { best = Math.max(best, m * wgt * 3); qHits.add(t.w); } }
         for (const t of ta) { const m = matchWord(v, t, wgt < 1); if (m) { best = Math.max(best, m * wgt); aHits.add(t.w); } }
       }
       if (best) { total += best; any = true; } else all = false;
