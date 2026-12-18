@@ -53,6 +53,7 @@ import { cleanEmail } from "./_email.js";
 import { endSync, END_SENT_KEY, MC_END_FIELD, APP_TAG, contPushTargets, CONT_END_KEY } from "./_endsync.js";
 import { validEv as contValidEv, recordEv as contRecord, contStats, day70List, addDay70 } from "./_contev.js";
 import { validCrash, recordCrash } from "./_crash.js";
+import { reconTargets, reconRun, reconHtml, RECON_FOUND, RECON_DAY, RECON_LAST, RECON_CAP } from "./_mcrecon.js";
 
 async function redis(base, token, ...args) {
   const r = await fetch(`${base}/${args.map(encodeURIComponent).join("/")}`, {
@@ -152,7 +153,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "9.44";
+const ADMIN_VERSION = "9.45";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -1038,6 +1039,69 @@ export default async function handler(req, res) {
       try { await redisPost(RU, RT, ["SET", "mc:endsync:last", JSON.stringify({ at: new Date().toISOString(), live, ...report }), "EX", "604800"]); } catch (e) {}
       return res.status(200).json({ ok: true, live, ...report });
     } catch (e) { return res.status(500).json({ ok: false, error: "endsync_failed" }); }
+  }
+  // **בדיקה מול מניצ'ט, הרצת ניסיון. v9.45.** ראה `api/_mcrecon.js`. כל שעה מוורסל, עד 100
+  // נשים שעוד לא נבדקו היום. **קריאה בלבד ממניצ'ט, ושום דבר לא נכתב לשורות בשרת.** מנהל:
+  // `?mcrecon` מציג את הדף, `&run=1` מריץ סבב, `&format=json` מחזיר נתונים.
+  if (req.query.mcrecon !== undefined && !req.__endsync) {
+    const auth = req.headers.authorization || "";
+    const cron = !!process.env.CRON_SECRET && auth === `Bearer ${process.env.CRON_SECRET}`;
+    const owner = !!process.env.ADMIN_KEY && keyOf(req) === process.env.ADMIN_KEY;
+    if (!cron && !owner) return res.status(401).json({ ok: false, error: "unauthorized" });
+    if (!RU || !RT) return res.status(503).json({ ok: false, error: "no_store" });
+    const toObj = (v) => { if (!Array.isArray(v)) return v || {}; const o = {}; for (let i = 0; i < v.length; i += 2) o[v[i]] = v[i + 1]; return o; };
+    try {
+      let last = null;
+      if (cron || req.query.run === "1") {
+        if (!process.env.MANYCHAT_TOKEN) return res.status(503).json({ ok: false, error: "no_manychat" });
+        let body = null;
+        const fake = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { body = b; return this; }, setHeader() {}, end() {} };
+        await handler({ method: "GET", query: { key: process.env.ADMIN_KEY }, headers: {}, __endsync: true }, fake);
+        if (!body || !body.ok || !Array.isArray(body.women)) return res.status(502).json({ ok: false, error: "list_failed" });
+        const today = body.today || israelDay(0);
+        const targets = reconTargets(body.women, today);
+        const day = toObj(await redisPost(RU, RT, ["HGETALL", RECON_DAY]));
+        mcPace = 150;
+        let out;
+        try {
+          out = await reconRun({
+            targets, today, day,
+            cap: Math.min(300, Math.max(1, parseInt(req.query.cap, 10) || RECON_CAP)),
+            find: async (phone) => {
+              const f = await mc(`/fb/subscriber/findByCustomField?field_id=${MC_WA_PHONE_FIELD}&field_value=${encodeURIComponent(phone)}`);
+              if (f.off || !f.ok) return { ok: false };
+              const d = f.j && f.j.data;
+              const list = Array.isArray(d) ? d : d ? [d] : [];
+              // תשובה בלי תגיות או בלי שדות אינה שלמה, ולא משווים לפיה.
+              if (list.some((x) => !x || !Array.isArray(x.tags) || x.custom_fields === undefined)) return { ok: false };
+              return { ok: true, list };
+            },
+            getRow: async (phone) => {
+              const raw = await redisPost(RU, RT, ["HGET", "mc:rows", phone]);
+              if (!raw) return null;
+              return JSON.parse(raw);
+            },
+          });
+        } finally { mcPace = 0; }
+        const pairs = Object.entries(out.found).flatMap(([p, r]) => [p, JSON.stringify(r)]);
+        if (pairs.length) await redisPost(RU, RT, ["HSET", RECON_FOUND, ...pairs]);
+        // מי שכבר אינה ברשימה, או שעכשיו אין לה הבדל, יוצאת מהדף.
+        const found0 = toObj(await redisPost(RU, RT, ["HGETALL", RECON_FOUND]));
+        const gone = Object.keys(found0).filter((p) => !targets[p] && !out.found[p]).concat(out.clear);
+        if (gone.length) await redisPost(RU, RT, ["HDEL", RECON_FOUND, ...gone]);
+        const dpairs = Object.entries(out.day).flat();
+        if (dpairs.length) await redisPost(RU, RT, ["HSET", RECON_DAY, ...dpairs]);
+        last = { at: new Date().toISOString(), targets: out.targets, checkedToday: out.checkedToday, ran: out.ran, failed: out.failed, found: Object.keys(out.found).length };
+        try { await redisPost(RU, RT, ["SET", RECON_LAST, JSON.stringify(last), "EX", "604800"]); } catch (e) {}
+        if (cron || req.query.format === "json") return res.status(200).json({ ok: true, ...last });
+      }
+      const found = {};
+      for (const [p, raw] of Object.entries(toObj(await redisPost(RU, RT, ["HGETALL", RECON_FOUND])))) { try { found[p] = JSON.parse(raw); } catch (e) {} }
+      if (!last) { try { last = JSON.parse(await redisPost(RU, RT, ["GET", RECON_LAST]) || "null"); } catch (e) { last = null; } }
+      if (req.query.format === "json") return res.status(200).json({ ok: true, last, found });
+      res.setHeader("content-type", "text/html; charset=utf-8");
+      return res.status(200).send(reconHtml({ found, last }));
+    } catch (e) { mcPace = 0; return res.status(500).json({ ok: false, error: "mcrecon_failed" }); }
   }
   // הסריקה היומית שמורידה את התגית כשהמנוי הסתיים. מוורסל בלבד.
   if (req.query.subsweep !== undefined) {

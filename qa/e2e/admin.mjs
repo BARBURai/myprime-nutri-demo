@@ -1513,7 +1513,7 @@ CHECKS.push({
     const errs = o.errors.concat(c.errors);
     const ok = closed0 === 0 && hint === 0 && dot === "4" && tops.length === 3 && new Set(tops).size === 1 && h < 50
       && work0 === 0 && workOpen.join("|") === "חסרות קבוצה|הקפאה להשלמה|חוזרות מהקפאה השבוע" && work1 === 0
-      && items.join("|") === "עדכון ממניצ'ט וייבוא|צוות המשרד|התראת ניסיון|הודעה לכל המשתתפות|תיקון שמות מהאקסל|בעיות בגיליון|הוספת משתתפת"
+      && items.join("|") === "עדכון ממניצ'ט וייבוא|צוות המשרד|התראת ניסיון|הודעה לכל המשתתפות|בדיקה מול מניצ'ט|תיקון שמות מהאקסל|בעיות בגיליון|הוספת משתתפת"
       && closedAfter === 0 && addOpen === 1 && clerkItems === 4 && !errs.length;
     return { ok, detail: `סגור ${closed0} · הסבר ${hint} · נקודה "${dot}" · שורות ${tops} גובה ${Math.round(h)} · לטיפול ${work0}/${workOpen.join(",")}/${work1} · תפריט ${items.join(",")} · נסגר ${closedAfter} · הוספה ${addOpen} · פקידה ${clerkItems} · שגיאות ${errs[0] || "אין"}` };
   },
