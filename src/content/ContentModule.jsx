@@ -3,6 +3,7 @@ import { Play, Maximize2, VolumeX, Film, Dumbbell, ClipboardCheck, FileText, Inf
 import { CONTENT_DAYS, PDF_BASE, contentForDay } from "./data";
 import { GLOW_DAY, GLOW_TITLE, GLOW_CHIP, GLOW_CARD_LINE, GLOW_ROW, GLOW_EMOJI, hasGlow, glowStarted, markGlowStarted, GLOW_FULL_DAY, GLOW_FULL_SECTIONS, GLOW_FULL_TITLE, GLOW_FULL_ROW, hasGlowFull, GLOW_LOGO, GLOW_HERO, GLOW_C, glowVideoAt, glowListFor } from "./glow";
 export { contentForDay } from "./data";
+import { morningFor, MorningRow, MorningSheet } from "../features/MorningMessage.jsx";
 
 
 /* ============================================================
@@ -101,7 +102,7 @@ const TYPE_META = {
   info: { label: "מידע", Icon: Info },
 };
 function typeMeta(t) { return TYPE_META[t] || TYPE_META.video; }
-const FILTER_CHIPS = [["all", "הכל"], ["workout", "אימונים"], ["task", "משימות"], ["video", "סרטונים"], ["pdf", "דפים"]];
+const FILTER_CHIPS = [["all", "הכל"], ["morning", "הודעות בוקר"], ["workout", "אימונים"], ["task", "משימות"], ["video", "סרטונים"], ["pdf", "דפים"]];
 
 // Load Bunny's player.js once (hosted on Bunny CDN). Resolves when playerjs is ready.
 const PLAYERJS_SRC = "https://assets.mediadelivery.net/playerjs/player-0.1.0.min.js";
@@ -310,6 +311,7 @@ export function ContentModule({ week, dow, todayWeek, todayDow, C, font, onClose
   const [done, setDone] = useState({});
   const [fav, setFav] = useState({});
   const [zoomPage, setZoomPage] = useState(null); // page image opened full-screen
+  const [morning, setMorning] = useState(""); // v9.39: הודעת הבוקר הפתוחה, או ריק
   // Zoom happens inside ZoomViewer (transform on the image), so the app-wide
   // pinch lock can stay on and the top/bottom bars are never scaled.
   useEffect(() => { setDone(loadStore(DONE_KEY)); setFav(loadStore(FAV_KEY)); }, []);
@@ -339,13 +341,14 @@ export function ContentModule({ week, dow, todayWeek, todayDow, C, font, onClose
   useEffect(() => {
     if (!backRef) return undefined;
     backRef.current = () => {
+      if (morning) { setMorning(""); return true; }
       if (zoomPage) { setZoomPage(null); return true; }
       if (openL) { setOpenL(null); setView(origin); return true; }
       if (view === "search" || view === "fav") { setView("all"); return true; }
       return false;   // nothing left in here, so the app closes the screen itself
     };
     return () => { backRef.current = null; };
-  }, [backRef, zoomPage, openL, view, origin]);
+  }, [backRef, zoomPage, openL, view, origin, morning]);
 
   useEffect(() => {
     if (view === "all" && selWeek == null) {
@@ -852,12 +855,14 @@ export function ContentModule({ week, dow, todayWeek, todayDow, C, font, onClose
     const wk = selWeek == null ? (openWeeks[openWeeks.length - 1] || 1) : selWeek;
     const weekDays = openDaysList.filter((dd) => dd.week === wk);
     const isPdf = typeF === "pdf";
+    const isMorning = typeF === "morning";
     // The bonus belongs to no week, so its chip hides the week row. Otherwise the same three
     // lessons would appear under every week and read as a bug.
     const visibleDays = isPdf ? [] : weekDays.filter((dd) => dd.lessons.some((l) => matchesChip(l, typeF)));
     const chips = FILTER_CHIPS;
     return (
       <div style={overlay}>
+        {morning && <MorningSheet text={morning} C={C} font={font} onClose={() => setMorning("")} />}
         <div style={head}><span style={{ fontSize: 16.5, fontWeight: 700, color: C.brandD }}>התוכן שלי</span><button onClick={onClose} aria-label="סגירה" style={closeBtn}><X size={22} /></button></div>
         <div style={scroll}>
           <Segmented />
@@ -876,7 +881,9 @@ export function ContentModule({ week, dow, todayWeek, todayDow, C, font, onClose
             {chips.map(([id, lbl]) => (<button key={id} onClick={() => setTypeF(id)} style={{ border: `1.5px solid ${typeF === id ? C.brand : C.line}`, cursor: "pointer", borderRadius: 999, padding: "6px 13px", fontFamily: font, fontSize: 15, fontWeight: 600, background: typeF === id ? C.brandBg : C.panel, color: typeF === id ? C.brandD : C.ink }}>{lbl}</button>))}
           </div>
 
-          {isPdf ? (
+          {isMorning ? (
+            weekDays.filter((dd) => morningFor(dd.week, dd.day)).map((dd) => <MorningRow key={`m${dd.week}-${dd.day}`} text={morningFor(dd.week, dd.day)} C={C} font={font} label={`שבוע ${dd.week} יום ${dd.day}`} onOpen={() => setMorning(morningFor(dd.week, dd.day))} />)
+          ) : isPdf ? (
             pageEntries.length === 0
               ? <div style={{ fontSize: 16, color: C.sub, textAlign: "center", padding: "22px 14px" }}>אין דפים זמינים עדיין.</div>
               : pageEntries.map((x) => <ResultRow key={lessonKey(x.week, x.day, x.i)} w={x.week} d={x.day} l={x.l} i={x.i} from="all" pagesOnly subtitle={`שבוע ${x.week} יום ${x.day} · ${x.l.pageImages.length} עמודים`} />)
@@ -901,7 +908,7 @@ export function ContentModule({ week, dow, todayWeek, todayDow, C, font, onClose
                       </div>
                       {opened ? <ChevronUp size={20} color={C.brand} style={{ flexShrink: 0 }} /> : <ChevronDown size={20} color={C.faint} style={{ flexShrink: 0 }} />}
                     </div>
-                    {opened && <div style={{ padding: "12px 12px 4px" }}>{shown.map(({ l, i }) => <LessonRow key={i} w={dd.week} d={dd.day} l={l} i={i} from="all" />)}</div>}
+                    {opened && <div style={{ padding: "12px 12px 4px" }}>{typeF === "all" && <MorningRow text={morningFor(dd.week, dd.day)} C={C} font={font} onOpen={() => setMorning(morningFor(dd.week, dd.day))} />}{shown.map(({ l, i }) => <LessonRow key={i} w={dd.week} d={dd.day} l={l} i={i} from="all" />)}</div>}
                   </div>
                 );
               })
@@ -916,6 +923,7 @@ export function ContentModule({ week, dow, todayWeek, todayDow, C, font, onClose
   const doneCount = todayDay ? todayDay.lessons.reduce((s, _l, i) => s + (isDone(todayDay.week, todayDay.day, i) ? 1 : 0), 0) : 0;
   return (
     <div style={overlay}>
+      {morning && <MorningSheet text={morning} C={C} font={font} onClose={() => setMorning("")} />}
       <div style={head}><span style={{ fontSize: 16.5, fontWeight: 700, color: C.brandD }}>התוכן שלי</span><button onClick={onClose} aria-label="סגירה" style={closeBtn}><X size={22} /></button></div>
       <div style={scroll}>
         <Segmented />
@@ -933,6 +941,7 @@ export function ContentModule({ week, dow, todayWeek, todayDow, C, font, onClose
                 <div style={{ height: 8, borderRadius: 999, background: C.line, overflow: "hidden" }}><div style={{ height: "100%", width: `${Math.round(doneCount / Math.max(1, todayDay.lessons.length) * 100)}%`, background: "#4E9E76", borderRadius: 999, transition: "width .3s" }} /></div>
               </div>
             )}
+            <MorningRow text={morningFor(todayDay.week, todayDay.day)} C={C} font={font} onOpen={() => setMorning(morningFor(todayDay.week, todayDay.day))} />
             {todayDay.lessons.map((l, i) => <LessonRow key={i} w={todayDay.week} d={todayDay.day} l={l} i={i} from="today" />)}
           </>
         )}

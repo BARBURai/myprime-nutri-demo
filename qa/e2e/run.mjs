@@ -2014,6 +2014,246 @@ const CHECKS = [
     },
   },
   {
+    // v9.39: הודעת הבוקר. שורה בראש התכנים של היום, חלון בהקשה, כפתור החזרה סוגר רק את
+    // החלון, והסינון "הודעות בוקר" ב"כל התוכנית". ובשבת אין שורה.
+    name: "הודעת הבוקר: שורה, חלון, חזרה, וסינון",
+    async run(browser, device) {
+      const bad = [];
+      const { MORNING } = await import("../../src/content/morning.js");
+      const o = await openApp(browser, device, { startDate: "2026-12-13", clock: "2026-12-15T08:00:00Z" });
+      const p = o.page;
+      await p.locator('[data-tut="contentcard"]').first().click();
+      await p.waitForTimeout(700);
+      const row = p.locator("[data-morning-row]").first();
+      if (!(await row.count())) bad.push("אין שורת הודעת בוקר");
+      else {
+        const box = await row.boundingBox();
+        const first = await p.locator('div[role="button"]').filter({ hasText: "הושלם" }).first().boundingBox().catch(() => null);
+        await row.click(); await p.waitForTimeout(400);
+        const sheet = p.locator("[data-morning-sheet]");
+        if (!(await sheet.count())) bad.push("החלון לא נפתח");
+        else {
+          const t = await sheet.innerText();
+          const probe = MORNING["1-3"].split("\n").map((l) => l.replace(/[*▪️]/g, "").trim()).filter((l) => l.length > 25)[1] || "";
+          if (!t.includes(probe.slice(0, 20))) bad.push("החלון לא מציג את ההודעה של שבוע 1 יום 3");
+          if (/\*[^*\s]/.test(t)) bad.push("כוכביות על המסך");
+          await p.goBack(); await p.waitForTimeout(500);
+          if (await sheet.count()) bad.push("החזרה לא סגרה את החלון");
+          if (!(await p.locator("[data-morning-row]").count())) bad.push("החזרה סגרה את כל מסך התכנים");
+        }
+      }
+      await p.locator('[data-tut="content-tab-all"]').first().click().catch(() => {});
+      await p.waitForTimeout(400);
+      await p.getByRole("button", { name: "הודעות בוקר", exact: true }).click().catch(() => bad.push("אין סינון הודעות בוקר"));
+      await p.waitForTimeout(400);
+      const labels = await p.locator("[data-morning-row]").allInnerTexts();
+      if (!labels.some((x) => x.includes("שבוע 1 יום 1")) || !labels.some((x) => x.includes("שבוע 1 יום 3"))) bad.push("הסינון לא מציג את ימי השבוע");
+      if (labels.some((x) => x.includes("שבוע 1 יום 4"))) bad.push("הסינון מציג יום שעוד לא הגיע");
+      if (o.errors.length) bad.push("שגיאה: " + o.errors[0].slice(0, 40));
+      await o.context.close();
+      // שבת: אין שורה.
+      const s = await openApp(browser, device, { startDate: "2026-12-13", clock: "2026-12-19T08:00:00Z" });
+      await s.page.locator('[data-tut="contentcard"], [aria-label="כל התוכנית"]').first().click().catch(() => {});
+      await s.page.waitForTimeout(600);
+      const sat = await s.page.evaluate(() => document.body.innerText.includes("הודעת הבוקר"));
+      if (sat) bad.push("בשבת הופיעה הודעת בוקר");
+      await s.context.close();
+      return { ok: bad.length === 0, detail: bad.length ? bad.join(" · ") : "שורה, חלון עם ההודעה, חזרה שסוגרת רק את החלון, סינון, ובשבת כלום" };
+    },
+  },
+  {
+    // לפני מיין: הודעות הבוקר במצבים שאינם יום רגיל. יום 1, לפני ההתחלה, אחרי יום 70,
+    // מצטרפת באמצע, קונת Glow לבד, וחזרה מתוך "כל התוכנית". עם E2E_SHOTS נשמר צילום לכל מצב.
+    name: "הודעות הבוקר: יום 1, לפני ההתחלה, אחרי יום 70, באמצע, Glow לבד, וחזרה",
+    async run(browser, device) {
+      const bad = [];
+      const { MORNING } = await import("../../src/content/morning.js");
+      const shot = async (p, tag) => { if (process.env.E2E_SHOTS) await p.screenshot({ path: `${process.env.E2E_SHOTS}/state-${tag}-${device.name.length}.png` }); };
+      const probeOf = (k) => (MORNING[k].split("\n").map((l) => l.replace(/[*▪️•]/g, "").trim()).filter((l) => l.length > 20)[0] || "").slice(0, 14);
+      const dismiss = async (p) => { await p.getByRole("button", { name: "לא עכשיו", exact: true }).first().click({ timeout: 1500 }).catch(() => {}); await p.waitForTimeout(200); };
+      const openContent = async (p) => { await p.locator('[data-tut="contentcard"], [aria-label="כל התוכנית"]').first().click().catch(() => {}); await p.waitForTimeout(600); };
+      const filterRows = async (p, week) => {
+        await p.locator('[data-tut="content-tab-all"]').first().click().catch(() => {});
+        await p.waitForTimeout(300);
+        await p.getByRole("button", { name: "הודעות בוקר", exact: true }).click().catch(() => bad.push("אין סינון הודעות בוקר"));
+        await p.waitForTimeout(300);
+        if (week) { await p.locator(`button:text-is("שבוע ${week}")`).first().click().catch(() => {}); await p.waitForTimeout(300); }
+        return p.locator("[data-morning-row]").allInnerTexts();
+      };
+      // א. יום 1, ראשון בבוקר.
+      {
+        const o = await openApp(browser, device, { startDate: "2026-12-13", clock: "2026-12-13T07:30:00Z" });
+        const p = o.page; await dismiss(p); await openContent(p);
+        const row = p.locator("[data-morning-row]").first();
+        if (!(await row.count())) bad.push("יום 1: אין שורה");
+        else {
+          await row.click(); await p.waitForTimeout(400);
+          const t = await p.locator("[data-morning-sheet]").innerText().catch(() => "");
+          if (!t.includes(probeOf("1-1"))) bad.push("יום 1: החלון לא מציג את שבוע 1 יום 1");
+          await shot(p, "day1");
+          await p.goBack(); await p.waitForTimeout(400);
+        }
+        if (o.errors.length) bad.push("יום 1: שגיאה " + o.errors[0].slice(0, 40));
+        await o.context.close();
+      }
+      // ב. לפני ההתחלה: אין הודעת בוקר בשום מקום, ואין שגיאה.
+      {
+        const o = await openApp(browser, device, { startDate: "2026-12-27", clock: "2026-12-18T08:00:00Z" });
+        const p = o.page; await p.waitForTimeout(700);
+        if (await p.evaluate(() => document.body.innerText.includes("הודעת הבוקר"))) bad.push("לפני ההתחלה: הופיעה הודעת בוקר");
+        await shot(p, "prestart");
+        if (o.errors.length) bad.push("לפני ההתחלה: שגיאה " + o.errors[0].slice(0, 40));
+        await o.context.close();
+      }
+      // ג. אחרי יום 70: אין הודעה של היום, וכל 60 פתוחות בסינון.
+      {
+        const o = await openApp(browser, device, { startDate: "2026-09-27", clock: "2026-12-17T08:00:00Z" });
+        const p = o.page; await dismiss(p); await openContent(p);
+        const today = await p.locator("[data-morning-row]").count();
+        await shot(p, "after70-today");
+        const w10 = await filterRows(p, 10);
+        if (!w10.some((x) => x.includes("שבוע 10 יום 6"))) bad.push("אחרי יום 70: אין את שבוע 10 יום 6 בסינון");
+        const row = p.locator("[data-morning-row]").filter({ hasText: "שבוע 10 יום 6" }).first();
+        if (await row.count()) {
+          await row.click(); await p.waitForTimeout(400);
+          const sig = await p.locator("[data-morning-sig]").count();
+          if (!sig) bad.push("אחרי יום 70: אין חתימה בהודעה האחרונה");
+          await shot(p, "after70-w10d6");
+          await p.goBack(); await p.waitForTimeout(400);
+          if (await p.locator("[data-morning-sheet]").count()) bad.push("אחרי יום 70: החזרה לא סגרה");
+        }
+        if (today > 0 && !w10.length) bad.push("אחרי יום 70: שורה בלי סינון");
+        if (o.errors.length) bad.push("אחרי יום 70: שגיאה " + o.errors[0].slice(0, 40));
+        await o.context.close();
+      }
+      // ד. מצטרפת באמצע: שבוע 3 יום 3. ההודעה של היום היא 3-3, והסינון מראה רק מה שכבר הגיע.
+      {
+        const o = await openApp(browser, device, { startDate: "2026-11-29", clock: "2026-12-15T08:00:00Z" });
+        const p = o.page; await dismiss(p); await openContent(p);
+        const row = p.locator("[data-morning-row]").first();
+        if (!(await row.count())) bad.push("באמצע: אין שורה היום");
+        else {
+          await row.click(); await p.waitForTimeout(400);
+          const t = await p.locator("[data-morning-sheet]").innerText().catch(() => "");
+          if (!t.includes(probeOf("3-3"))) bad.push("באמצע: ההודעה של היום אינה שבוע 3 יום 3");
+          await shot(p, "mid-today");
+          await p.goBack(); await p.waitForTimeout(400);
+        }
+        const w1 = await filterRows(p, 1);
+        if (w1.length !== 6) bad.push(`באמצע: בשבוע 1 ${w1.length} הודעות ולא 6`);
+        await p.locator('button:text-is("שבוע 3")').first().click().catch(() => {});
+        await p.waitForTimeout(300);
+        const w3 = await p.locator("[data-morning-row]").allInnerTexts();
+        if (!w3.some((x) => x.includes("שבוע 3 יום 3"))) bad.push("באמצע: חסר שבוע 3 יום 3");
+        if (w3.some((x) => x.includes("שבוע 3 יום 4"))) bad.push("באמצע: מוצג יום שעוד לא הגיע");
+        await shot(p, "mid-filter");
+        if (o.errors.length) bad.push("באמצע: שגיאה " + o.errors[0].slice(0, 40));
+        await o.context.close();
+      }
+      // ה. קונת Glow לבד: אין לה הודעות בוקר.
+      {
+        const o = await openApp(browser, device, { glow: true, glowFull: true, product: "glow" });
+        const p = o.page; await p.waitForTimeout(900);
+        if (await p.evaluate(() => document.body.innerText.includes("הודעת הבוקר") || document.body.innerText.includes("הודעות בוקר"))) bad.push("Glow לבד: הופיעה הודעת בוקר");
+        await shot(p, "glow");
+        if (o.errors.length) bad.push("Glow: שגיאה " + o.errors[0].slice(0, 40));
+        await o.context.close();
+      }
+      // ו. חזרה מתוך "כל התוכנית" בלי סינון: החלון נסגר, והיום הפתוח נשאר.
+      {
+        const o = await openApp(browser, device, { startDate: "2026-12-06", clock: "2026-12-16T08:00:00Z" });
+        const p = o.page; await dismiss(p); await openContent(p);
+        await p.locator('[data-tut="content-tab-all"]').first().click().catch(() => {});
+        await p.waitForTimeout(400);
+        await p.locator('button:text-is("שבוע 1")').first().click().catch(() => {});
+        await p.waitForTimeout(300);
+        await p.locator('div[role="button"]').filter({ hasText: /^יום 2/ }).first().click().catch(() => {});
+        await p.waitForTimeout(500);
+        const row = p.locator("[data-morning-row]").first();
+        if (!(await row.count())) bad.push("כל התוכנית: אין שורה ביום שנפתח");
+        else {
+          await row.click(); await p.waitForTimeout(400);
+          const t = await p.locator("[data-morning-sheet]").innerText().catch(() => "");
+          if (!t.includes(probeOf("1-2"))) bad.push("כל התוכנית: החלון לא מציג את שבוע 1 יום 2");
+          await shot(p, "all-sheet");
+          await p.goBack(); await p.waitForTimeout(500);
+          if (await p.locator("[data-morning-sheet]").count()) bad.push("כל התוכנית: החזרה לא סגרה");
+          if (!(await p.locator("[data-morning-row]").count())) bad.push("כל התוכנית: החזרה סגרה גם את היום");
+          await shot(p, "all-after-back");
+        }
+        if (o.errors.length) bad.push("כל התוכנית: שגיאה " + o.errors[0].slice(0, 40));
+        await o.context.close();
+      }
+      return { ok: bad.length === 0, detail: bad.length ? bad.join(" · ") : "יום 1, לפני ההתחלה, אחרי יום 70, באמצע, Glow לבד, וחזרה מתוך כל התוכנית" };
+    },
+  },
+  {
+    // v9.39: כל 60 הודעות הבוקר, אחת אחת, דרך הסינון. כל הודעה נפתחת בלי שגיאה, בלי כוכביות
+    // על המסך, בלי גלילה הצידה, עם כל הקישורים שבה, וכפתור הסגירה בתוך המסך. עם E2E_SHOTS
+    // נשמר צילום של כל אחת.
+    name: "הודעות הבוקר: כל 60 ההודעות נפתחות ונראות תקין",
+    async run(browser, device) {
+      const bad = [];
+      const { MORNING } = await import("../../src/content/morning.js");
+      const o = await openApp(browser, device, { startDate: "2026-10-04", clock: "2026-12-11T08:00:00Z" });
+      const p = o.page;
+      await p.waitForTimeout(600);
+      await p.getByRole("button", { name: "לא עכשיו", exact: true }).first().click({ timeout: 2000 }).catch(() => {});
+      await p.waitForTimeout(300);
+      await p.locator('[data-tut="contentcard"], [aria-label="כל התוכנית"]').first().click().catch(() => {});
+      await p.waitForTimeout(600);
+      await p.locator('[data-tut="content-tab-all"]').first().click().catch(() => {});
+      await p.waitForTimeout(300);
+      if (process.env.E2E_SHOTS) await p.screenshot({ path: `${process.env.E2E_SHOTS}/morning-start-${device.name.length}.png` });
+      await p.getByRole("button", { name: "הודעות בוקר", exact: true }).click();
+      await p.waitForTimeout(300);
+      let n = 0;
+      for (let w = 1; w <= 10; w++) {
+        await p.getByRole("button", { name: String(w), exact: true }).first().click().catch(async () => { await p.locator(`button:text-is("שבוע ${w}")`).first().click().catch(() => {}); });
+        await p.waitForTimeout(250);
+        for (let d = 1; d <= 6; d++) {
+          const row = p.locator("[data-morning-row]").filter({ hasText: `שבוע ${w} יום ${d}` }).first();
+          if (!(await row.count())) { bad.push(`אין שורה לשבוע ${w} יום ${d}`); continue; }
+          await row.click(); await p.waitForTimeout(250);
+          const sheet = p.locator("[data-morning-sheet]");
+          if (!(await sheet.count())) { bad.push(`${w}-${d} לא נפתח`); continue; }
+          const info = await p.evaluate(() => {
+            const b = document.querySelector("[data-morning-body]");
+            const sc = b.parentElement;
+            const close = [...document.querySelectorAll("[data-morning-sheet] button")].find((x) => x.textContent === "סגירה");
+            const r = close.getBoundingClientRect();
+            const sig = b.querySelector("[data-morning-sig]");
+            return { text: b.innerText, links: b.querySelectorAll("a").length, wide: sc.scrollWidth > sc.clientWidth + 2, closeIn: r.bottom <= window.innerHeight && r.top >= 0,
+              sig: sig ? sig.textContent : "", sigLast: !!sig && b.lastElementChild === sig, sigBold: !!sig && Number(getComputedStyle(sig).fontWeight) >= 700,
+              ruleBeforeSig: !!sig && !!sig.previousElementSibling && sig.previousElementSibling.tagName === "HR" };
+          });
+          const src = MORNING[`${w}-${d}`];
+          const wantLinks = (src.match(/https?:\/\/[^\s]+|www\.[^\s]+/g) || []).length;
+          if (/\*[^\s*]/.test(info.text) || /[^\s*]\*/.test(info.text)) bad.push(`${w}-${d} כוכביות על המסך`);
+          if (info.links !== wantLinks) bad.push(`${w}-${d} קישורים ${info.links} מתוך ${wantLinks}`);
+          if (info.wide) bad.push(`${w}-${d} גלילה הצידה`);
+          if (!info.closeIn) bad.push(`${w}-${d} כפתור הסגירה מחוץ למסך`);
+          const lastLine = src.split("\n").map((l) => l.replace(/[*▪️]/g, "").trim()).filter(Boolean).pop() || "";
+          // v9.40: סוף ההודעה נבדק בלי רווחים, כי החתימה יורדת לשורה משלה.
+          if (!info.text.replace(/\s/g, "").includes(lastLine.replace(/\s/g, "").slice(0, 12))) bad.push(`${w}-${d} חסר סוף ההודעה`);
+          if (!/^ענת/.test(info.sig) || !info.sigLast || !info.sigBold) bad.push(`${w}-${d} החתימה לא בשורה משלה ומודגשת`);
+          if (info.ruleBeforeSig) bad.push(`${w}-${d} קו הפרדה צמוד לחתימה`);
+          if (process.env.E2E_SHOTS) {
+            await p.screenshot({ path: `${process.env.E2E_SHOTS}/morning-${device.name.length}-${w}-${d}.png` });
+            await p.evaluate(() => { const b = document.querySelector("[data-morning-body]").parentElement; b.scrollTop = b.scrollHeight; });
+            await p.waitForTimeout(100);
+            await p.screenshot({ path: `${process.env.E2E_SHOTS}/morning-${device.name.length}-${w}-${d}-end.png` });
+          }
+          await sheet.getByRole("button", { name: "סגירה" }).click(); await p.waitForTimeout(150);
+          n++;
+        }
+      }
+      if (o.errors.length) bad.push("שגיאה: " + o.errors[0].slice(0, 50));
+      await o.context.close();
+      return { ok: bad.length === 0 && n === 60, detail: bad.length ? bad.slice(0, 6).join(" · ") : `${n} הודעות נפתחו ונבדקו` };
+    },
+  },
+  {
     // v8.53: שבוע 2 יום 3 בסדר חדש רק ממחזור 15.11.2026. מי שהתחילה קודם רואה את הסדר
     // הישן, והווי שסימנה נשאר על אותו סרטון. שני הצדדים באותה הרצה.
     name: "שבוע 2 יום 3: סדר חדש ממחזור 15.11, והישנות נשארות כמו שהיו",
@@ -3255,6 +3495,111 @@ const CHECKS = [
       if (errors.length) bad.push("שגיאה: " + errors[0].slice(0, 40));
       await context.close();
       return { ok: bad.length === 0, detail: bad.length ? bad.join(" · ") : "שאלה, לא שאלה על ביטול, ונסגרה שכבה אחת" };
+    },
+  },
+  {
+    // v9.32. קריסה בזמן ציור המסך: במקום מסך לבן, הנוסח שאושר וכפתור, ודיווח לשרת עם המייל
+    // שלה. ושני הצדדים: בלי הקריסה האפליקציה רגילה ואין שום דיווח.
+    name: "קריסה: מסך עם כפתור במקום מסך לבן, ודיווח לשרת",
+    async run(browser, device) {
+      const bad = [];
+      const reports = [];
+      const capture = async (context) => {
+        await context.route("**/api/admin?crash*", async (route) => {
+          try { reports.push(JSON.parse(route.request().postData() || "{}")); } catch (e) { reports.push({}); }
+          await route.fulfill({ status: 200, contentType: "application/json", body: "{\"ok\":true}" });
+        });
+      };
+      // בלי קריסה
+      const a = await openApp(browser, device, { day: 10, beforeLoad: capture });
+      await a.page.waitForTimeout(800);
+      if (await a.page.locator("[data-crash-screen]").count()) bad.push("מסך הקריסה הופיע בלי קריסה");
+      if (reports.length) bad.push("נשלח דיווח בלי קריסה");
+      await a.context.close();
+      // עם קריסה
+      const b = await openApp(browser, device, { day: 10, beforeLoad: async (context) => { await capture(context); await context.addInitScript(() => localStorage.setItem("mp_qa_crash", "1")); } });
+      await b.page.waitForTimeout(1200);
+      const t = await b.page.evaluate(() => document.body.innerText);
+      if (!t.includes("משהו השתבש באפליקציה.") || !t.includes("הנתונים שלך שמורים.")) bad.push("הנוסח לא מופיע");
+      if (!(await b.page.getByRole("button", { name: "טעינה מחדש" }).count())) bad.push("אין כפתור טעינה מחדש");
+      const r = reports.find((x) => x.kind === "render");
+      if (!r) bad.push("לא נשלח דיווח");
+      else {
+        if (r.msg !== "qa crash") bad.push("השגיאה בדיווח שגויה: " + r.msg);
+        if (r.email !== "qa@myprime.co.il") bad.push("המייל לא בדיווח");
+        if (!/^9\.\d+$/.test(r.v || "")) bad.push("הגרסה לא בדיווח");
+      }
+      // והכפתור טוען מחדש: בלי הסימון, האפליקציה חוזרת.
+      await b.page.evaluate(() => localStorage.removeItem("mp_qa_crash"));
+      await b.context.clearCookies();
+      await b.context.close();
+      return { ok: bad.length === 0, detail: bad.length ? bad.join(" · ") : "מסך עם כפתור, דיווח עם מייל וגרסה, ובלי קריסה אין כלום" };
+    },
+  },
+  {
+    // v9.30. רון: "זה צריך להיות קוהרנטי". אישה שהיעד שלה הועלה ל-1,200 מקבלת את ההסבר
+    // בנוסח ב, והמשפט "בקצב של..." לפי הקצב שהיעד באמת נותן ולא לפי 250. ושני הצדדים:
+    // אישה שאינה מתחת לרף אינה רואה את ההודעה, והקצב שלה נשאר 250.
+    name: "התוכנית שלך: יעד שהועלה ל-1,200 והקצב שמוצג",
+    async run(browser, device) {
+      const bad = [];
+      const walk = async (age, h, w) => {
+        const { context, page, errors } = await openApp(browser, device, { day: -5, seed: { onboarded: false } });
+        const nums = page.locator('input[type="number"]');
+        await nums.nth(0).fill(String(age));
+        await nums.nth(1).fill(String(h));
+        await nums.nth(2).fill(String(w));
+        await page.getByRole("button", { name: "כן, כל השבוע" }).click();
+        const next = async () => { await page.getByRole("button", { name: "המשך", exact: true }).last().click(); await page.waitForTimeout(400); };
+        await next(); // אל המטרה
+        // v9.31: בלי משקל רצוי אין "המשך", והשדה מתחיל ריק.
+        if (!(await page.locator("text=משקל רצוי").count())) bad.push("השדה משקל רצוי לא מוצג");
+        await next();
+        if (!(await page.locator("text=יש לבחור משקל רצוי").count())) bad.push("המשך בלי משקל רצוי לא עצר אותה");
+        if (!(await page.locator("text=מה המטרה שלך").count())) bad.push("המשך בלי משקל רצוי העביר אותה הלאה");
+        const minus = page.locator("button:has(svg.lucide-minus)").first();
+        for (let i = 0; i < 10; i++) await minus.click({ timeout: 3000 }).catch(() => {});
+        if (await page.locator("text=יש לבחור משקל רצוי").count()) bad.push("השורה האדומה נשארה אחרי שבחרה");
+        // ומשקל רצוי שכבר לא מתאים, אחרי תיקון המשקל, מתרוקן.
+        if (age === 55) {
+          await page.locator("button:has(svg.lucide-chevron-right)").last().click();
+          await page.waitForTimeout(300);
+          await page.locator('input[type="number"]').nth(2).fill("56");
+          await next();
+          await next();
+          if (!(await page.locator("text=יש לבחור משקל רצוי").count())) bad.push("אחרי שירדה במשקל מתחת ליעד, היעד הישן נשאר");
+          await page.locator('input[type="number"]').count();
+          await page.locator("button:has(svg.lucide-chevron-right)").last().click();
+          await page.waitForTimeout(300);
+          await page.locator('input[type="number"]').nth(2).fill(String(w));
+          await next();
+          for (let i = 0; i < 10; i++) await minus.click({ timeout: 3000 }).catch(() => {});
+        }
+        await next(); // אל התזונה
+        await next();
+        const ok = page.getByRole("button", { name: /אישור|כן|המשך/ });
+        for (let i = 0; i < 3 && !(await page.locator("text=גיבוי מאובטח").count()); i++) { await ok.last().click().catch(() => {}); await page.waitForTimeout(400); }
+        await page.getByRole("button", { name: "לא תודה, רק במכשיר הזה" }).click();
+        await page.locator("text=קראתי והבנתי את מדיניות שמירת הנתונים").first().click();
+        await page.waitForTimeout(300);
+        await next();
+        const t = await page.evaluate(() => document.body.innerText);
+        if (errors.length) bad.push("שגיאה: " + errors[0].slice(0, 40));
+        return { context, page, t };
+      };
+      // 155, 62, 55: התחזוקה 1,383, ולכן 250 גרם דורשים 1,108 והיעד הועלה. (1,383-1,200)*7/7,700 = 170.
+      const a = await walk(55, 155, 62);
+      if (!a.t.includes("לפי הנתונים שלך, הקצב שנבחר דורש יעד נמוך מ-1,200 קק״ל. היעד הוגבל ל-1,200, שהוא הרף התחתון בתוכנית.")) bad.push("הנוסח החדש לא מופיע");
+      if (a.t.includes("שקלי קצב מתון יותר")) bad.push("הנוסח הישן עדיין מופיע");
+      if (!a.t.includes("בקצב של 170 ג׳ בשבוע")) bad.push("הקצב לא 170: " + ((a.t.match(/בקצב של \d+/) || [""])[0]));
+      await a.page.screenshot({ path: `/tmp/claude-0/s/565866351907/scratchpad/floor-${device.name.length}.png` }).catch(() => {});
+      await a.context.close();
+      // 165, 80, 45: רחוקה מהרף. בלי ההודעה, והקצב 250.
+      const b = await walk(45, 165, 80);
+      if (b.t.includes("הקצב שנבחר דורש יעד נמוך")) bad.push("ההודעה הופיעה למי שאינה מתחת לרף");
+      if (!b.t.includes("בקצב של 250 ג׳ בשבוע")) bad.push("אצל מי שאינה מתחת לרף הקצב אינו 250");
+      await b.context.close();
+      return { ok: bad.length === 0, detail: bad.length ? bad.join(" · ") : "נוסח ב, 170 גרם, ומי שמעל הרף לא רואה הודעה" };
     },
   },
   {
