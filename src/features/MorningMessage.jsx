@@ -8,6 +8,7 @@
 
 import React from "react";
 import { MORNING } from "../content/morning.js";
+import { morningLayout, isRuleLine } from "./morningLayout.js";
 
 export const morningFor = (week, day) => MORNING[`${week}-${day}`] || "";
 
@@ -18,7 +19,6 @@ export function morningSummary(text) {
   return ls.find((l) => (l.match(/[א-ת"']+/g) || []).length >= 4) || ls[0] || "";
 }
 
-const isRule = (l) => { const s = l.trim(); return !!s && /^[\*▪️\s]+$/.test(s); };
 const LINK = /(https?:\/\/[^\s]+|www\.[^\s]+)/g;
 
 function Line({ text, color }) {
@@ -39,14 +39,16 @@ function Line({ text, color }) {
 }
 
 export function MorningBody({ text, C }) {
-  const lines = String(text || "").split("\n");
+  // v9.40: פסקאות במקום שורות שנשברו באמצע משפט, וחתימה אחידה בסוף. ראה morningLayout.js.
+  const { lines, sig } = morningLayout(text);
   const out = [];
   let lastRule = false;
   lines.forEach((l, i) => {
-    if (isRule(l)) { if (!lastRule) out.push(<hr key={i} style={{ border: "none", borderTop: `1px solid ${C.line}`, margin: "14px 0" }} />); lastRule = true; return; }
+    if (isRuleLine(l)) { if (!lastRule) out.push(<hr key={i} style={{ border: "none", borderTop: `1px solid ${C.line}`, margin: "14px 0" }} />); lastRule = true; return; }
     lastRule = false;
     out.push(l.trim() === "" ? <div key={i} style={{ height: 12 }} /> : <div key={i}><Line text={l} color={C.brandD} /></div>);
   });
+  if (sig) out.push(<div key="sig" data-morning-sig style={{ fontWeight: 700 }}>{sig}</div>);
   return <div data-morning-body style={{ fontSize: 18, lineHeight: 1.75, color: C.ink, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{out}</div>;
 }
 

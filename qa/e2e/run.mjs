@@ -2096,7 +2096,10 @@ const CHECKS = [
             const sc = b.parentElement;
             const close = [...document.querySelectorAll("[data-morning-sheet] button")].find((x) => x.textContent === "סגירה");
             const r = close.getBoundingClientRect();
-            return { text: b.innerText, links: b.querySelectorAll("a").length, wide: sc.scrollWidth > sc.clientWidth + 2, closeIn: r.bottom <= window.innerHeight && r.top >= 0 };
+            const sig = b.querySelector("[data-morning-sig]");
+            return { text: b.innerText, links: b.querySelectorAll("a").length, wide: sc.scrollWidth > sc.clientWidth + 2, closeIn: r.bottom <= window.innerHeight && r.top >= 0,
+              sig: sig ? sig.textContent : "", sigLast: !!sig && b.lastElementChild === sig, sigBold: !!sig && Number(getComputedStyle(sig).fontWeight) >= 700,
+              ruleBeforeSig: !!sig && !!sig.previousElementSibling && sig.previousElementSibling.tagName === "HR" };
           });
           const src = MORNING[`${w}-${d}`];
           const wantLinks = (src.match(/https?:\/\/[^\s]+|www\.[^\s]+/g) || []).length;
@@ -2105,8 +2108,16 @@ const CHECKS = [
           if (info.wide) bad.push(`${w}-${d} גלילה הצידה`);
           if (!info.closeIn) bad.push(`${w}-${d} כפתור הסגירה מחוץ למסך`);
           const lastLine = src.split("\n").map((l) => l.replace(/[*▪️]/g, "").trim()).filter(Boolean).pop() || "";
-          if (!info.text.includes(lastLine.slice(0, 15))) bad.push(`${w}-${d} חסר סוף ההודעה`);
-          if (process.env.E2E_SHOTS) await p.screenshot({ path: `${process.env.E2E_SHOTS}/morning-${device.name.length}-${w}-${d}.png` });
+          // v9.40: סוף ההודעה נבדק בלי רווחים, כי החתימה יורדת לשורה משלה.
+          if (!info.text.replace(/\s/g, "").includes(lastLine.replace(/\s/g, "").slice(0, 12))) bad.push(`${w}-${d} חסר סוף ההודעה`);
+          if (!/^ענת/.test(info.sig) || !info.sigLast || !info.sigBold) bad.push(`${w}-${d} החתימה לא בשורה משלה ומודגשת`);
+          if (info.ruleBeforeSig) bad.push(`${w}-${d} קו הפרדה צמוד לחתימה`);
+          if (process.env.E2E_SHOTS) {
+            await p.screenshot({ path: `${process.env.E2E_SHOTS}/morning-${device.name.length}-${w}-${d}.png` });
+            await p.evaluate(() => { const b = document.querySelector("[data-morning-body]").parentElement; b.scrollTop = b.scrollHeight; });
+            await p.waitForTimeout(100);
+            await p.screenshot({ path: `${process.env.E2E_SHOTS}/morning-${device.name.length}-${w}-${d}-end.png` });
+          }
           await sheet.getByRole("button", { name: "סגירה" }).click(); await p.waitForTimeout(150);
           n++;
         }

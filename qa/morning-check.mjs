@@ -28,5 +28,27 @@ check("כפתור החזרה סוגר את ההודעה קודם", /if \(morning
 check("החלון בגודל הטקסט של השיעורים, 18", mm.includes("fontSize: 18, lineHeight: 1.75"));
 check("כפתור סגירה בחלון", mm.includes(">סגירה</button>"));
 
+// v9.40: פסקאות וחתימה אחידה. רץ על כל 60 ההודעות.
+const { morningLayout } = await import("../src/features/morningLayout.js");
+const strip = (t) => t.replace(/[\s*▪️]/g, "");
+let allSig = true, sameWords = true, noRuleBeforeSig = true, linksAlone = true, listsAlone = true;
+for (const [k, t] of Object.entries(MORNING)) {
+  const r = morningLayout(t);
+  if (!/^ענת/.test(r.sig)) allSig = false;
+  // המילים לא משתנות: אותו טקסט בלי רווחים, כוכביות וקווים.
+  if (strip(r.lines.join("") + r.sig) !== strip(t)) { sameWords = false; console.log("    מילים שונות ב-" + k); }
+  const last = r.lines.filter((l) => l.trim()).pop() || "";
+  if (/^[\s*▪️]+$/.test(last)) noRuleBeforeSig = false;
+  for (const l of r.lines) { if (/\S\s+https?:\/\//.test(l) && !/^https?:/.test(l.trim())) { /* קישור בתוך משפט מותר */ } if (/https?:\/\/\S+\s+\S/.test(l) && /^https?:/.test(l.trim())) linksAlone = false; if (/\S\s+🔸/.test(l)) listsAlone = false; }
+}
+check("כל 60 ההודעות מסתיימות בחתימה \"ענת\" בשורה משלה", allSig);
+check("המילים לא השתנו באף הודעה", sameWords);
+check("אין קו הפרדה צמוד לחתימה", noRuleBeforeSig);
+check("קישור שעמד לבדו נשאר לבדו", linksAlone);
+check("פריט רשימה (🔸) לא מתחבר לשורה שלפניו", listsAlone);
+{ const r = morningLayout("ואם לא -\nהיום זה יום נפלא.\nשורה שנייה.\n***\n*ענת*"); check("שורה שנשברה באמצע משפט מתחברת, ומשפט שלם לא", r.lines.join("|") === "ואם לא - היום זה יום נפלא.|שורה שנייה." && r.sig === "ענת"); }
+{ const r = morningLayout("שיהיה שבוע מוצלח!! ענת"); check("חתימה צמודה לאיחול יורדת לשורה משלה", r.lines.join("|") === "שיהיה שבוע מוצלח!!" && r.sig === "ענת"); }
+check("החתימה מודגשת", mm.includes('data-morning-sig style={{ fontWeight: 700 }}'));
+
 console.log(`\n${pass} מתוך ${pass + fail} עברו.`);
 process.exit(fail ? 1 : 0);
