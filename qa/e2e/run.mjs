@@ -2820,6 +2820,22 @@ const CHECKS = [
       const empty = await page.locator("[data-faq-empty]").innerText().catch(() => "");
       if (!empty.startsWith("לא נמצאה שאלה מתאימה.")) bad.push("ריק: " + empty.slice(0, 30));
       if (!(await page.locator('[data-faq-empty] a[href="https://wa.me/972547304177"]').count())) bad.push("אין קישור וואטסאפ בריק");
+      // v9.27: שתי אותיות מוצאות לפי כותרת, ושתי אותיות בלי תוצאה מבקשות עוד אותיות ולא "לא נמצא".
+      await s.fill("מח");
+      await page.waitForTimeout(300);
+      const pc = await page.locator("[data-faq-item]").first().innerText().catch(() => "");
+      if (!pc.startsWith("אפשר להשתמש באפליקציה גם מהמחשב")) bad.push("מח: " + pc.slice(0, 30));
+      await page.locator("[data-faq-item]").first().click();
+      await page.waitForTimeout(300);
+      if (!(await page.locator("b:has-text('חשוב לדעת: מה שמזינים ביומן')").count())) bad.push("חשוב לדעת אינו מודגש");
+      await s.fill("צז");
+      await page.waitForTimeout(300);
+      const short = await page.locator("[data-faq-empty]").innerText().catch(() => "");
+      if (short.trim() !== "כדאי להקליד עוד כמה אותיות.") bad.push("קצר: " + short.slice(0, 40));
+      await s.fill("אימון");
+      await page.waitForTimeout(300);
+      const tr = await page.locator("[data-faq-item]").first().innerText().catch(() => "");
+      if (!tr.startsWith("איך אני יודעת מתי נכון")) bad.push("אימון: " + tr.slice(0, 30));
       await page.locator('button[aria-label="ניקוי"]').click();
       await page.waitForTimeout(300);
       const back = await page.locator("[data-faq-item]").count();
