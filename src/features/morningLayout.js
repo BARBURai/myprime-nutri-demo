@@ -16,8 +16,14 @@ const ENDS = /([.!?:;)\]"״׳'…]|\p{Extended_Pictographic}[\u{FE0F}\u{1F3FB}-\
 const bare = (l) => l.replace(/\*/g, "").trim();
 const SIG = /^(.*?)\s*\**\s*(ענת(?:\s*וצוות מיי פריים)?)\s*\**\s*([\p{Extended_Pictographic}\u{FE0F}\u{1F3FB}-\u{1F3FF}\u200D\s]*)$/u;
 
+// v9.41: ענת סימנה תבליט בוואטסאפ ב"* " או "** " בתחילת שורה. הכוכביות נמחקו בתצוגה והשאירו
+// רווח בתחילת השורה. עכשיו הן תבליט "•". ו".2" (שבוע 5 יום 1) מוצג "2.".
+const tidy = (l) => l.replace(/^\s+(?=\S)/, "").replace(/^\*{1,2}\s+(?=\S)/, "• ").replace(/^\.(\d+)\s/, "$1. ");
+// שורה שהיא פריט ממוספר או תבליט מקבלת הזחה תלויה, כדי שההמשך שלה יתיישר אחרי המספר.
+export const listMark = (l) => { const m = String(l).match(/^(\d+[.)]|\d\uFE0F?\u20E3\.?|•|🔸|🔹)\s*/u); return m ? m[0] : ""; };
+
 export function morningLayout(text) {
-  let lines = String(text || "").replace(/\r/g, "").split("\n");
+  let lines = String(text || "").replace(/\r/g, "").split("\n").map(tidy);
   // החתימה: השורה האחרונה שאינה ריקה, אם היא נגמרת ב"ענת".
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
   let sig = "";

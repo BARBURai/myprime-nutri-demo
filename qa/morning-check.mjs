@@ -30,7 +30,7 @@ check("כפתור סגירה בחלון", mm.includes(">סגירה</button>"));
 
 // v9.40: פסקאות וחתימה אחידה. רץ על כל 60 ההודעות.
 const { morningLayout } = await import("../src/features/morningLayout.js");
-const strip = (t) => t.replace(/[\s*▪️]/g, "");
+const strip = (t) => t.replace(/[\s*▪️•.]/g, ""); // v9.41: תבליט "•" ו-".2" שהפך ל-"2." אינם שינוי מילים
 let allSig = true, sameWords = true, noRuleBeforeSig = true, linksAlone = true, listsAlone = true;
 for (const [k, t] of Object.entries(MORNING)) {
   const r = morningLayout(t);
@@ -48,6 +48,9 @@ check("קישור שעמד לבדו נשאר לבדו", linksAlone);
 check("פריט רשימה (🔸) לא מתחבר לשורה שלפניו", listsAlone);
 { const r = morningLayout("ואם לא -\nהיום זה יום נפלא.\nשורה שנייה.\n***\n*ענת*"); check("שורה שנשברה באמצע משפט מתחברת, ומשפט שלם לא", r.lines.join("|") === "ואם לא - היום זה יום נפלא.|שורה שנייה." && r.sig === "ענת"); }
 { const r = morningLayout("שיהיה שבוע מוצלח!! ענת"); check("חתימה צמודה לאיחול יורדת לשורה משלה", r.lines.join("|") === "שיהיה שבוע מוצלח!!" && r.sig === "ענת"); }
+{ let lead = 0, stars = 0; for (const t of Object.values(MORNING)) for (const l of morningLayout(t).lines) { if (/^\s+\S/.test(l)) lead++; if (/^\*{1,2}\s/.test(l)) stars++; } check("אין רווח בתחילת שורה באף הודעה", lead === 0); check("תבליט \"* \" של וואטסאפ מוצג •", stars === 0); }
+{ const { listMark } = await import("../src/features/morningLayout.js"); const r = morningLayout(MORNING["5-1"]).lines; check("\".2\" בשבוע 5 יום 1 מוצג \"2.\"", r.includes("2. כדאי שתדעי - על התנודות במצבי הרוח.")); check("פריט ממוספר ותבליט מזוהים לרשימה", !!listMark("1. א") && !!listMark("• א") && !!listMark("1️⃣ א") && !listMark("10 דקות")); }
+check("לפריט ברשימה יש הזחה תלויה", mm.includes('data-morning-li style={{ paddingInlineStart: "1.3em", textIndent: "-1.3em" }}'));
 check("החתימה מודגשת", mm.includes('data-morning-sig style={{ fontWeight: 700 }}'));
 
 console.log(`\n${pass} מתוך ${pass + fail} עברו.`);

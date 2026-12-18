@@ -8,7 +8,7 @@
 
 import React from "react";
 import { MORNING } from "../content/morning.js";
-import { morningLayout, isRuleLine } from "./morningLayout.js";
+import { morningLayout, isRuleLine, listMark } from "./morningLayout.js";
 
 export const morningFor = (week, day) => MORNING[`${week}-${day}`] || "";
 
@@ -46,7 +46,7 @@ export function MorningBody({ text, C }) {
   lines.forEach((l, i) => {
     if (isRuleLine(l)) { if (!lastRule) out.push(<hr key={i} style={{ border: "none", borderTop: `1px solid ${C.line}`, margin: "14px 0" }} />); lastRule = true; return; }
     lastRule = false;
-    out.push(l.trim() === "" ? <div key={i} style={{ height: 12 }} /> : <div key={i}><Line text={l} color={C.brandD} /></div>);
+    out.push(l.trim() === "" ? <div key={i} style={{ height: 12 }} /> : (listMark(l) ? <div key={i} data-morning-li style={{ paddingInlineStart: "1.3em", textIndent: "-1.3em" }}><Line text={l} color={C.brandD} /></div> : <div key={i}><Line text={l} color={C.brandD} /></div>));
   });
   if (sig) out.push(<div key="sig" data-morning-sig style={{ fontWeight: 700 }}>{sig}</div>);
   return <div data-morning-body style={{ fontSize: 18, lineHeight: 1.75, color: C.ink, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{out}</div>;
