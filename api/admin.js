@@ -52,6 +52,7 @@ import { loadTargets, summary as announceSummary, sendAll as announceSend, annou
 import { cleanEmail } from "./_email.js";
 import { endSync, END_SENT_KEY, MC_END_FIELD, APP_TAG, contPushTargets, CONT_END_KEY } from "./_endsync.js";
 import { validEv as contValidEv, recordEv as contRecord, contStats, day70List, addDay70 } from "./_contev.js";
+import { validCrash, recordCrash } from "./_crash.js";
 
 async function redis(base, token, ...args) {
   const r = await fetch(`${base}/${args.map(encodeURIComponent).join("/")}`, {
@@ -151,7 +152,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "9.31";
+const ADMIN_VERSION = "9.32";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -842,6 +843,20 @@ export default async function handler(req, res) {
         : await subCharge(req.body, subDeps(RU, RT, "דף התשלום"), new Date().toISOString());
       return res.status(out.status).json(out.json);
     } catch (e) { return res.status(500).json({ ok: false, error: "store_failed" }); }
+  }
+  // **דיווח קריסות מהאפליקציה, v9.32.** פתוח בלי מפתח כמו `?contev`. ראה `api/_crash.js`.
+  if (req.query.crash !== undefined) {
+    if (req.method !== "POST") return res.status(405).json({ ok: false });
+    const c = validCrash(req.body);
+    if (!c) return res.status(400).json({ ok: false, error: "bad_report" });
+    if (!RU || !RT) return res.status(503).json({ ok: false, error: "no_store" });
+    const ip = String((req.headers && req.headers["x-forwarded-for"]) || "").split(",")[0].trim().slice(0, 60);
+    const now = new Date();
+    const at = new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).format(now);
+    try {
+      const out = await recordCrash((cmds) => redisPipe(RU, RT, cmds), c, israelDay(0), ip, Math.floor(now.getTime() / 60000), sendReport, at, Math.floor(now.getTime() / 3600000));
+      return res.status(200).json(out);
+    } catch (e) { return res.status(502).json({ ok: false, error: "store_failed" }); }
   }
   // **מוני מסלולי ההמשך, v9.12.** האפליקציה שולחת מייל וסוג פעולה, ופתוח בלי מפתח כמו
   // `?subself`. נשמר רק מי עשתה מה ביום, ומה שיוצא מהשרת הוא מספרים בלבד (`?contstats`).

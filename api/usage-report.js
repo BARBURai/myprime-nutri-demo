@@ -20,6 +20,7 @@
 //               /api/usage-report?secret=<NOTIFY_SECRET>&force=1&day=2026-06-09
 
 import { loadSheet } from "./_sheet.js";
+import { crashSummary, CNT as CRASH_CNT } from "./_crash.js";
 import { auditPush, loadAuditInputs, loadWho } from "./_pushaudit.js";
 
 async function redisCmd(base, token, cmd) {
@@ -148,6 +149,12 @@ export default async function handler(req, res) {
   //
   // **ושורה שאין לה נתון אומרת "לא נרשמה" ואינה נעלמת**, לפי הכלל של v5.07: בכלי
   // עבודה, היעדר שורה אינו תשובה. **זו בדיוק השורה שתספר לרון שהבוקר לא יצא.**
+  // v9.32: קריסות באפליקציה ביום של הדוח. "לא נמדד" כשהקריאה נכשלה, ולא אפס.
+  let crashes = null;
+  try { crashes = crashSummary(await redisCmd(base, token, ["HGETALL", CRASH_CNT(day)])); } catch (e) { crashes = null; }
+  const crashTxt = crashes == null ? "לא נמדד"
+    : crashes.total === 0 ? "0"
+    : `${crashes.total.toLocaleString()} <span style="color:#8a8a90;font-weight:400">(${Object.entries(crashes.byV).sort((a, b) => b[1] - a[1]).map(([v, n]) => `v${v}: ${n}`).join(", ")})</span>`;
   const pushLog = async (d) => { try { return (await redisCmd(base, token, ["HGETALL", `push:log:${d}`])) || []; } catch (e) { return []; } };
   const flatten = (arr) => { const o = {}; if (Array.isArray(arr)) for (let i = 0; i < arr.length; i += 2) o[arr[i]] = arr[i + 1]; else Object.assign(o, arr || {}); return o; };
   const todayLog = flatten(await pushLog(israelDay(0)));
@@ -233,6 +240,7 @@ export default async function handler(req, res) {
       <tr><td colspan="2" style="border-top:1px solid #eee;padding-top:6px"></td></tr>
       ${row("נשים עם שני מכשירים ביממה", `${twoDeviceEmails.toLocaleString()} <span style="color:#8a8a90;font-weight:400">מתוך ${trackedEmails.toLocaleString()}</span>`)}
       ${row("מיילים עם 3 מכשירים או יותר", `${sharedEmails.toLocaleString()} <span style="color:#8a8a90;font-weight:400">מתוך ${trackedEmails.toLocaleString()}</span>`)}
+      ${row("קריסות באפליקציה", crashTxt)}
       <tr><td colspan="2" style="border-top:1px solid #eee;padding-top:6px"></td></tr>
       <tr><td colspan="2" style="padding:4px 0 2px;color:#1f1f24;font-size:15px;font-weight:700">התראות</td></tr>
       ${pushBlock(`תוכן בוקר · היום ${israelDay(0)}`, stampAt(todayLog.morning), morningAudit, pushLine(todayLog.morning))}

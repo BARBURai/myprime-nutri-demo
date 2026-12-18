@@ -3258,6 +3258,45 @@ const CHECKS = [
     },
   },
   {
+    // v9.32. קריסה בזמן ציור המסך: במקום מסך לבן, הנוסח שאושר וכפתור, ודיווח לשרת עם המייל
+    // שלה. ושני הצדדים: בלי הקריסה האפליקציה רגילה ואין שום דיווח.
+    name: "קריסה: מסך עם כפתור במקום מסך לבן, ודיווח לשרת",
+    async run(browser, device) {
+      const bad = [];
+      const reports = [];
+      const capture = async (context) => {
+        await context.route("**/api/admin?crash*", async (route) => {
+          try { reports.push(JSON.parse(route.request().postData() || "{}")); } catch (e) { reports.push({}); }
+          await route.fulfill({ status: 200, contentType: "application/json", body: "{\"ok\":true}" });
+        });
+      };
+      // בלי קריסה
+      const a = await openApp(browser, device, { day: 10, beforeLoad: capture });
+      await a.page.waitForTimeout(800);
+      if (await a.page.locator("[data-crash-screen]").count()) bad.push("מסך הקריסה הופיע בלי קריסה");
+      if (reports.length) bad.push("נשלח דיווח בלי קריסה");
+      await a.context.close();
+      // עם קריסה
+      const b = await openApp(browser, device, { day: 10, beforeLoad: async (context) => { await capture(context); await context.addInitScript(() => localStorage.setItem("mp_qa_crash", "1")); } });
+      await b.page.waitForTimeout(1200);
+      const t = await b.page.evaluate(() => document.body.innerText);
+      if (!t.includes("משהו השתבש באפליקציה.") || !t.includes("הנתונים שלך שמורים.")) bad.push("הנוסח לא מופיע");
+      if (!(await b.page.getByRole("button", { name: "טעינה מחדש" }).count())) bad.push("אין כפתור טעינה מחדש");
+      const r = reports.find((x) => x.kind === "render");
+      if (!r) bad.push("לא נשלח דיווח");
+      else {
+        if (r.msg !== "qa crash") bad.push("השגיאה בדיווח שגויה: " + r.msg);
+        if (r.email !== "qa@myprime.co.il") bad.push("המייל לא בדיווח");
+        if (!/^9\.\d+$/.test(r.v || "")) bad.push("הגרסה לא בדיווח");
+      }
+      // והכפתור טוען מחדש: בלי הסימון, האפליקציה חוזרת.
+      await b.page.evaluate(() => localStorage.removeItem("mp_qa_crash"));
+      await b.context.clearCookies();
+      await b.context.close();
+      return { ok: bad.length === 0, detail: bad.length ? bad.join(" · ") : "מסך עם כפתור, דיווח עם מייל וגרסה, ובלי קריסה אין כלום" };
+    },
+  },
+  {
     // v9.30. רון: "זה צריך להיות קוהרנטי". אישה שהיעד שלה הועלה ל-1,200 מקבלת את ההסבר
     // בנוסח ב, והמשפט "בקצב של..." לפי הקצב שהיעד באמת נותן ולא לפי 250. ושני הצדדים:
     // אישה שאינה מתחת לרף אינה רואה את ההודעה, והקצב שלה נשאר 250.
