@@ -83,7 +83,7 @@ check("הקופי של רון, מילה במילה", src.includes("לפי הנת
 check("ויש לה כפתור לצוות, ולא רק משפט", /noLoss \? \([\s\S]{0,1400}wa\.me\/972547304177/.test(src));
 check("אפשרויות הקצב אינן מוצגות לה", /noLoss \? \([\s\S]{0,1800}\) : \(<>[\s\S]{0,400}rateChoices\.map/.test(src));
 check("ונאמר לה ששאר התוכנית פתוחה", src.includes("כל שאר התוכנית פתוחה לך כרגיל"));
-check("וגם גרף התחזית שטוח, ולא מצייר לה ירידה", src.includes("const proj = projection(weightN, rateEff === 0 ? weightN : goalEff, rateEff);"));
+check("וגם גרף התחזית שטוח, ולא מצייר לה ירידה", (src.includes("const rateShown = rateEff === 0 ? 0 :") && src.includes("const proj = projection(weightN, rateShown === 0 ? weightN : goalEff, rateShown);")));
 
 console.log("\nמה שלא נסגר בפניה\n");
 check("המשקל הנוכחי בפרופיל אינו כבול לרף, כי הוא עובדה ולא יעד", /key: "weightKg"[^}]*min: 35,/.test(src));

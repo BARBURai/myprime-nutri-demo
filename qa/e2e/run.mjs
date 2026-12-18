@@ -3258,6 +3258,52 @@ const CHECKS = [
     },
   },
   {
+    // v9.30. רון: "זה צריך להיות קוהרנטי". אישה שהיעד שלה הועלה ל-1,200 מקבלת את ההסבר
+    // בנוסח ב, והמשפט "בקצב של..." לפי הקצב שהיעד באמת נותן ולא לפי 250. ושני הצדדים:
+    // אישה שאינה מתחת לרף אינה רואה את ההודעה, והקצב שלה נשאר 250.
+    name: "התוכנית שלך: יעד שהועלה ל-1,200 והקצב שמוצג",
+    async run(browser, device) {
+      const bad = [];
+      const walk = async (age, h, w) => {
+        const { context, page, errors } = await openApp(browser, device, { day: -5, seed: { onboarded: false } });
+        const nums = page.locator('input[type="number"]');
+        await nums.nth(0).fill(String(age));
+        await nums.nth(1).fill(String(h));
+        await nums.nth(2).fill(String(w));
+        await page.getByRole("button", { name: "כן, כל השבוע" }).click();
+        const next = async () => { await page.getByRole("button", { name: "המשך", exact: true }).last().click(); await page.waitForTimeout(400); };
+        await next(); // אל המטרה
+        // משקל רצוי: 5 ק״ג פחות. בלי זה ברירת המחדל היא המשקל הנוכחי, והמסך כותב "שמירה".
+        const minus = page.locator("button:has(svg.lucide-minus)").first();
+        for (let i = 0; i < 10; i++) await minus.click({ timeout: 3000 }).catch(() => {});
+        await next(); // אל התזונה
+        await next();
+        const ok = page.getByRole("button", { name: /אישור|כן|המשך/ });
+        for (let i = 0; i < 3 && !(await page.locator("text=גיבוי מאובטח").count()); i++) { await ok.last().click().catch(() => {}); await page.waitForTimeout(400); }
+        await page.getByRole("button", { name: "לא תודה, רק במכשיר הזה" }).click();
+        await page.locator("text=קראתי והבנתי את מדיניות שמירת הנתונים").first().click();
+        await page.waitForTimeout(300);
+        await next();
+        const t = await page.evaluate(() => document.body.innerText);
+        if (errors.length) bad.push("שגיאה: " + errors[0].slice(0, 40));
+        return { context, page, t };
+      };
+      // 155, 62, 55: התחזוקה 1,383, ולכן 250 גרם דורשים 1,108 והיעד הועלה. (1,383-1,200)*7/7,700 = 170.
+      const a = await walk(55, 155, 62);
+      if (!a.t.includes("לפי הנתונים שלך, הקצב שנבחר דורש יעד נמוך מ-1,200 קק״ל. היעד הוגבל ל-1,200, שהוא הרף התחתון בתוכנית.")) bad.push("הנוסח החדש לא מופיע");
+      if (a.t.includes("שקלי קצב מתון יותר")) bad.push("הנוסח הישן עדיין מופיע");
+      if (!a.t.includes("בקצב של 170 ג׳ בשבוע")) bad.push("הקצב לא 170: " + ((a.t.match(/בקצב של \d+/) || [""])[0]));
+      await a.page.screenshot({ path: `/tmp/claude-0/s/565866351907/scratchpad/floor-${device.name.length}.png` }).catch(() => {});
+      await a.context.close();
+      // 165, 80, 45: רחוקה מהרף. בלי ההודעה, והקצב 250.
+      const b = await walk(45, 165, 80);
+      if (b.t.includes("הקצב שנבחר דורש יעד נמוך")) bad.push("ההודעה הופיעה למי שאינה מתחת לרף");
+      if (!b.t.includes("בקצב של 250 ג׳ בשבוע")) bad.push("אצל מי שאינה מתחת לרף הקצב אינו 250");
+      await b.context.close();
+      return { ok: bad.length === 0, detail: bad.length ? bad.join(" · ") : "נוסח ב, 170 גרם, ומי שמעל הרף לא רואה הודעה" };
+    },
+  },
+  {
     // רון בדק ב-9 בספטמבר 2026 את מה שמשתתפת דיווחה: היא מסרה את המספרים מהאריזה,
     // הבינה רשמה בדיוק אותם, **והמאגר שלנו דרס אותם והציג "מהמאגר"**. שני הצדדים
     // באותה הרצה, כי מאגר שלא דורס אף פעם נראה בדיוק כמו מאגר שלא נמצא לו מוצר:
