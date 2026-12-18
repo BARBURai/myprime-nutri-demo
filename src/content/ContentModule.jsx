@@ -249,8 +249,9 @@ function BunnyPlayer({ videoId, C, font, onReach80, onStart }) {
         את הכפתור, ורון ביקש שההנחיה תהיה מפורשת: על מה מקישים, ובאיזה סדר. השורה
         הזאת יושבת מתחת לכל סרטון, כי ההדרכה מוצגת פעם אחת ביום הראשון והבעיה
         קורית בשבוע השלישי. */}
-    <div style={{ fontSize: 14, color: C.sub, marginBottom: 10, display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap", lineHeight: 1.6 }}>
-      <span><b>אין קול?</b> הגבירי בכפתורי הקול שבצד הטלפון. אם עדיין שקט, הקישי פעם אחת על הסרטון ואז על</span><VolumeX size={15} /><span>.</span>
+    {/* v9.29: טקסט רציף עם הסמל בתוכו. ב-flex הסמל ירד לשורה משלו (רון, 18.12). המילה "על", הסמל והנקודה לא נשברים. */}
+    <div style={{ fontSize: 14, color: C.sub, marginBottom: 10, lineHeight: 1.6 }}>
+      <b>אין קול?</b> הגבירי בכפתורי הקול שבצד הטלפון. אם עדיין שקט, הקישי פעם אחת על הסרטון ואז <span data-mute-tail style={{ whiteSpace: "nowrap" }}>על <VolumeX size={15} style={{ verticalAlign: "-2px" }} />.</span>
     </div>
     <div ref={boxRef} style={box}><iframe ref={iframeRef} src={url} loading="lazy" allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture" allowFullScreen style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: "none" }} title="סרטון" /></div>
   </>);

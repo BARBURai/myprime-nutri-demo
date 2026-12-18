@@ -4,6 +4,7 @@ import {
   Barcode, Camera, ChevronRight, ChevronLeft, ChevronDown, Pencil, Trash2, Minus, X,
   Footprints, Dumbbell, ArrowDownRight, Info, Zap, Target, Sparkles, Droplet,
   MessageCircle, Loader, Copy, Mic, Send, Lock, Clock, Cookie, BarChart3,
+  VolumeX as MuteIcon,
 } from "lucide-react";
 import { XAxis, YAxis, ResponsiveContainer, Tooltip, Area, AreaChart, BarChart, ComposedChart, Bar, Line, Cell, ReferenceLine } from "recharts";
 import { BrowserMultiFormatReader } from "@zxing/browser";
@@ -794,7 +795,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-const VERSION = "9.28";
+const VERSION = "9.29";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
@@ -7284,17 +7285,27 @@ function Marked({ text, hits }) {
   return markParts(text, hits).map((p, k) => p.m ? <mark key={k} style={FAQ_MARK}>{p.t}</mark> : <React.Fragment key={k}>{p.t}</React.Fragment>);
 }
 // תשובה עם הדגשות: b הוא מחרוזת אחת או רשימה. שורה שהיא כולה הדגשה הופכת לכותרת.
+// v9.29: אחרי "סמל הרמקול" מוצג הסמל עצמו, כמו בנגן (רון, 18.12).
+const MUTE_WORDS = "סמל הרמקול";
+function withMuteIcon(parts) {
+  return [].concat(parts).flatMap((x, k) => {
+    if (typeof x !== "string" || !x.includes(MUTE_WORDS)) return [x];
+    const i = x.indexOf(MUTE_WORDS) + MUTE_WORDS.length;
+    return [x.slice(0, i), <span key={"mi" + k} data-mute-icon style={{ whiteSpace: "nowrap" }}> <MuteIcon size={15} style={{ verticalAlign: "-2px" }} /></span>, x.slice(i)];
+  });
+}
 function FaqAnswer({ a, b, hits }) {
   const bs = Array.isArray(b) ? b : (b ? [b] : []);
   if (!hits || !hits.size) {
-    return withBold(a, bs);
+    return withMuteIcon(withBold(a, bs));
   }
   // בזמן חיפוש: ביטוי מודגש יכול להיות שורה שלמה או תחילת שורה (v9.28, שתי הסיבות לקול).
   return String(a).split("\n").map((line, k) => {
     const p = bs.find((x) => line.trim() === x) || bs.find((x) => line.startsWith(x));
     const head = p && line.startsWith(p) ? p : "";
     const rest = head ? line.slice(head.length) : line;
-    const inner = head ? <><b><Marked text={head} hits={hits} /></b><Marked text={rest} hits={hits} /></> : <Marked text={line} hits={hits} />;
+    const tail = (t) => { const j = t.indexOf(MUTE_WORDS); if (j < 0) return <Marked text={t} hits={hits} />; const e = j + MUTE_WORDS.length; return <><Marked text={t.slice(0, e)} hits={hits} /><span data-mute-icon style={{ whiteSpace: "nowrap" }}> <MuteIcon size={15} style={{ verticalAlign: "-2px" }} /></span><Marked text={t.slice(e)} hits={hits} /></>; };
+    const inner = head ? <><b><Marked text={head} hits={hits} /></b>{tail(rest)}</> : tail(line);
     return <React.Fragment key={k}>{k > 0 && "\n"}{inner}</React.Fragment>;
   });
 }

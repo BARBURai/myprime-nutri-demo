@@ -2862,6 +2862,8 @@ const CHECKS = [
       await page.waitForTimeout(300);
       for (const t of ["1. עוצמת הקול בטלפון נמוכה מדי.", "2. הסרטון מושתק."]) if (!(await page.locator(`[data-faq-item] b:has-text("${t}")`).count())) bad.push("לא מודגש: " + t);
       if (await page.locator("text=בורר הקול").count()) bad.push("בורר הקול עדיין מוזכר");
+      // v9.29: סמל הרמקול מוצג בתשובה, גם בזמן חיפוש.
+      if (!(await page.locator("[data-faq-item] [data-mute-icon] svg").count())) bad.push("אין סמל רמקול בתשובה");
       await s.fill("אימון");
       await page.waitForTimeout(300);
       const tr = await page.locator("[data-faq-item]").first().innerText().catch(() => "");
