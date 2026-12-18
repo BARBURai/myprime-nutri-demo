@@ -81,6 +81,8 @@ async function fillOnboarding(p) {
     const nums = p.locator('input[type="number"]');
     for (let i = 0; i < (await nums.count()); i++) { const v = await nums.nth(i).inputValue(); if (!v) await nums.nth(i).fill(["52", "168", "74"][i] || "60").catch(() => {}); }
     if (t.includes("כולל שבת")) await p.locator("button").filter({ hasText: /^כן, כל השבוע$/ }).first().click().catch(() => {});
+    // v9.31: משקל רצוי חובה כשבחרה ירידה, והשדה מתחיל ריק.
+    if (t.includes("משקל רצוי")) { const m = p.locator("button:has(svg.lucide-minus)").first(); for (let i = 0; i < 6; i++) await m.click({ timeout: 2000 }).catch(() => {}); }
     if (t.includes("גיבוי מאובטח")) {
       await p.locator("button").filter({ hasText: /^כן, רוצה גיבוי מוצפן$/ }).first().click().catch(() => {});
       await p.waitForTimeout(300);
