@@ -794,7 +794,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-export const VERSION = "9.36";
+export const VERSION = "9.37";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
@@ -1169,7 +1169,7 @@ function Header({ title, onBack }) {
 // והמינוס לא זזים ונשארים בשלמים, ולכן מי שמקישה ממשיכה בדיוק כמו קודם ומי שרוצה
 // 6.5 מקלידה אותו. `txt` מחזיק את מה שהאצבע כתבה כל עוד השדה בפוקוס, כדי ש-"6."
 // באמצע ההקלדה לא ייבלע.
-function Stepper({ value, set, step = 1, min = 0, max, suffix, editable }) {
+function Stepper({ value, set, step = 1, min = 0, max, suffix, editable, shown }) {
   const [txt, setTxt] = useState(null);
   const cap = (v) => Math.max(min, Math.min(max == null ? Infinity : max, Math.round(v * 10) / 10));
   const bump = (d) => { setTxt(null); set(cap(value + d)); };
@@ -1192,7 +1192,7 @@ function Stepper({ value, set, step = 1, min = 0, max, suffix, editable }) {
           style={{ width: 78, textAlign: "center", fontSize: 22, fontWeight: 600, color: C.ink, fontFamily: fontStack, border: `1px solid ${C.line}`, borderRadius: 9, padding: "3px 0", background: C.panel, outline: "none" }}
         />
       ) : (
-        <span style={{ minWidth: 78, textAlign: "center", fontSize: 22, fontWeight: 600, color: C.ink }}>{value}{suffix ? <span style={{ fontSize: 15, color: C.sub, fontWeight: 400 }}> {suffix}</span> : null}</span>
+        <span style={{ minWidth: 78, textAlign: "center", fontSize: 22, fontWeight: 600, color: C.ink }}>{shown != null ? shown : value}{suffix ? <span style={{ fontSize: 15, color: C.sub, fontWeight: 400 }}> {suffix}</span> : null}</span>
       )}
       <button onClick={() => bump(step)} style={{ width: 34, height: 34, border: `1px solid ${C.line}`, borderRadius: 9, background: C.panel, cursor: "pointer", color: C.ink }}><Plus size={15} /></button>
     </span>
@@ -1535,6 +1535,7 @@ function Onboarding({ onFinish, name, email, fixedStart, onRestore }) {
   const [rate, setRate] = useState(250);
   const [goalKg, setGoalKg] = useState(null);
   const [err0, setErr0] = useState(false);
+  const [err1, setErr1] = useState(false);
   const [showInstall, setShowInstall] = useState(false);
   const [startDate, setStartDate] = useState(fixedStart || sundayOf(TODAY));
   const [keepShabbat, setKeepShabbat] = useState(null);
@@ -1559,6 +1560,10 @@ function Onboarding({ onFinish, name, email, fixedStart, onRestore }) {
   const hasSens = allergies.length > 0 || customSens.length > 0;
   const ageN = +age, heightN = +heightCm, weightN = +weightKg;
   const goalEff = goalKg == null ? weightN : goalKg;
+  // v9.31: משקל רצוי שכבר לא מתאים אחרי שתיקנה משקל או גובה מתרוקן, והיא בוחרת שוב.
+  useEffect(() => {
+    if (goalKg != null && (goalKg > weightN - 0.5 || goalKg < minHealthyKg(heightN))) setGoalKg(null);
+  }, [weightN, heightN]); // eslint-disable-line react-hooks/exhaustive-deps
   const ageOk = ageN >= 33 && ageN <= 80;
   const heightOk = heightN >= 120 && heightN <= 210;
   // בדיקת טעות הקלדה בלבד. הבריאות נשמרת על ידי כלל ה-BMI במסך היעד ולא על ידי
@@ -1574,13 +1579,19 @@ function Onboarding({ onFinish, name, email, fixedStart, onRestore }) {
   const step0Valid = ageOk && heightOk && weightOk && keepShabbat !== null;
   const next = () => {
     if (step === 0 && !step0Valid) { setErr0(true); return; }
+    // v9.31: משקל רצוי חובה כשבחרה ירידה. עד כאן השדה התמלא במשקל הנוכחי, והמסך הבא
+    // כתב "תוכנית לשמירה" בזמן שהיעד הקלורי מחושב עם ירידה. רון: "תבנה בדב עם שתי התוספות".
+    if (step === 1 && rateEff !== 0 && goalKg == null) { setErr1(true); return; }
     if (step === 2) { if (hasSens) setConfirmSens(true); else setConfirmNoSens(true); return; }
     setStep(step + 1);
   };
 
   const draft = { age: ageN, heightCm: heightN, weightKg: weightN, activity: "יושבני", weeklyRateG: rateEff, goalWeightKg: rateEff === 0 ? weightN : Math.max(minHealthyKg(heightN), goalEff), lossStopAt: noLoss ? startDate : null, lossStopEver: noLoss, resumeOfferAt: null, returnPct: 50, startDate, keepShabbat: keepShabbat === true, stepGoal: null, stepBaseline: null, cupMl: DEFAULT_CUP_ML, diet, allergies, dislikes, fasting: false };
   const targets = computeTargets(draft);
-  const proj = projection(weightN, rateEff === 0 ? weightN : goalEff, rateEff);
+  // v9.30: כשהיעד הועלה ל-1,200, הגרף והמשפט "תגיעי ל..." לפי הקצב שהיעד באמת נותן ולא לפי
+  // הקצב שנבחר. רון: "זה צריך להיות קוהרנטי". מעוגל ל-10 גרם.
+  const rateShown = rateEff === 0 ? 0 : targets.floored ? Math.max(0, Math.round(((targets.tdee - KCAL_FLOOR) * 7 / KCAL_PER_KG) * 100) * 10) : rateEff;
+  const proj = projection(weightN, rateShown === 0 ? weightN : goalEff, rateShown);
   const projData = proj.data.map((d) => ({ ...d, label: `${d.w}` }));
   const backupSetup = wantBackup ? { enabled: true, email: bkEmail.trim().toLowerCase(), code: bkCode } : { enabled: false };
 
@@ -1686,7 +1697,7 @@ function Onboarding({ onFinish, name, email, fixedStart, onRestore }) {
                 </div>
               );
             })}
-            {rate !== 0 && (<div style={{ marginTop: 6 }}><Field label="משקל רצוי"><Stepper value={goalEff} set={(v) => setGoalKg(Math.max(minHealthyKg(heightN), Math.min(weightN - 0.5, v)))} step={0.5} suffix="ק״ג" /></Field><div style={{ fontSize: 13.5, color: C.faint, marginTop: 6, lineHeight: 1.5 }}>לא ניתן לבחור יעד נמוך מ-{minHealthyKg(heightN)} ק״ג, שהוא הטווח שאנחנו ממליצים עליו לגובה שלך.</div></div>)}
+            {rate !== 0 && (<div style={{ marginTop: 6 }}><Field label="משקל רצוי"><Stepper value={goalEff} shown={goalKg == null ? "?" : null} set={(v) => { setErr1(false); setGoalKg(Math.max(minHealthyKg(heightN), Math.min(weightN - 0.5, v))); }} step={0.5} suffix="ק״ג" /></Field>{err1 && goalKg == null && errNote("יש לבחור משקל רצוי")}<div style={{ fontSize: 13.5, color: C.faint, marginTop: 6, lineHeight: 1.5 }}>לא ניתן לבחור יעד נמוך מ-{minHealthyKg(heightN)} ק״ג, שהוא הטווח שאנחנו ממליצים עליו לגובה שלך.</div></div>)}
             </>)}
           </>
         )}
@@ -1779,7 +1790,7 @@ function Onboarding({ onFinish, name, email, fixedStart, onRestore }) {
           <>
             <span style={{ fontSize: 25, fontWeight: 600, color: C.ink }}>התוכנית שלך</span>
             <p style={{ fontSize: 16, color: C.sub, lineHeight: 1.6, marginTop: 6, marginBottom: 12 }}>
-              {proj.maintain ? "תוכנית לשמירה על המשקל הנוכחי." : `בקצב של ${rate} ג׳ בשבוע, תגיעי ל־${goalEff} ק״ג בעוד כ־${proj.weeks} שבועות.`}
+              {proj.maintain ? "תוכנית לשמירה על המשקל הנוכחי." : `בקצב של ${rateShown} ג׳ בשבוע, תגיעי ל־${goalEff} ק״ג בעוד כ־${proj.weeks} שבועות.`}
             </p>
 
             <div style={{ border: `1px solid ${C.line}`, borderRadius: 14, padding: "14px 10px 6px", marginBottom: 12 }}>
@@ -1804,7 +1815,7 @@ function Onboarding({ onFinish, name, email, fixedStart, onRestore }) {
 
             {targets.floored && rateEff !== 0 && (
               <div style={{ fontSize: 14, color: C.amber, background: C.amberBg, padding: 10, borderRadius: 10, lineHeight: 1.6, marginBottom: 12, display: "flex", gap: 6 }}>
-                <Info size={14} style={{ flexShrink: 0, marginTop: 1 }} /><span>הקצב שבחרת מהיר מהמומלץ עבור הנתונים שלך. היעד הוגבל ל־{KCAL_FLOOR} קק״ל לשמירה על בריאותך - שקלי קצב מתון יותר.</span>
+                <Info size={14} style={{ flexShrink: 0, marginTop: 1 }} /><span data-floor-note>לפי הנתונים שלך, הקצב שנבחר דורש יעד נמוך מ-{KCAL_FLOOR.toLocaleString()} קק״ל. היעד הוגבל ל-{KCAL_FLOOR.toLocaleString()}, שהוא הרף התחתון בתוכנית.</span>
               </div>
             )}
 
