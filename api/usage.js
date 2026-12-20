@@ -1,3 +1,4 @@
+import { bumpRev } from "./_mcsync.js";
 // Progress numbers from a woman's device, for the office screen (public/admin.html).
 //
 // What arrives here is counts and nothing else: per programme day, how many lessons she
@@ -208,6 +209,8 @@ export default async function handler(req, res) {
         // One counter per woman, so the office screen learns who is waiting in a single
         // read instead of one call per name.
         await redis(RU, RT, "HINCRBY", "notes:pending", email, "1");
+        // מסכי ניהול פתוחים שואלים את המונה כל 15 שניות. בלעדיו ההערה מופיעה רק ברענון. v9.46.
+        await bumpRev(RU, RT);
       } catch (e) {}
     }
 
