@@ -21,7 +21,9 @@ const check = (n, c, extra) => { if (c) { pass++; console.log("  ✓ " + n); } e
 const written = {};
 process.env.UPSTASH_REDIS_REST_URL = "http://redis.test";
 process.env.UPSTASH_REDIS_REST_TOKEN = "t";
-globalThis.fetch = async (url) => {
+const posted = [];
+globalThis.fetch = async (url, opt) => {
+  if (opt && opt.method === "POST") { posted.push(JSON.parse(opt.body)); return { ok: true, json: async () => ({ result: 1 }) }; }
   const parts = String(url).replace("http://redis.test/", "").split("/").map(decodeURIComponent);
   if (parts[0] === "HSET") { written[parts[1]] = written[parts[1]] || {}; written[parts[1]][parts[2]] = parts[3]; return { ok: true, json: async () => ({ result: 1 }) }; }
   return { ok: true, json: async () => ({ result: null }) };
@@ -87,6 +89,18 @@ for (const k of ["ai", "photo", "barcode", "history", "search", "manual", "recom
   check('מונה קיים: usageBump("' + k + '")', app.includes('usageBump("' + k + '")'));
 }
 check("ומעבר בין הלשוניות נספר", /usageBump\("tab_" \+ t\.id\)/.test(app));
+
+console.log("\nהערה חדשה מזיזה את מונה הרענון של מסך הניהול. v9.46");
+posted.length = 0;
+await post({ ...BASE });
+check("בלי הערה המונה אינו זז", !posted.some((c) => c[0] === "INCR" && c[1] === "mc:rev"));
+await post({ ...BASE, note: { screen: "day", text: "שאלה" } });
+check("הערה חדשה מזיזה את mc:rev", posted.some((c) => c[0] === "INCR" && c[1] === "mc:rev"));
+const okFetch = globalThis.fetch;
+globalThis.fetch = async (url, opt) => (opt && opt.method === "POST") ? { ok: false, status: 500, json: async () => ({}) } : okFetch(url, opt);
+const rf = await post({ ...BASE, note: { screen: "day", text: "שאלה" } });
+check("ותקלה במונה אינה מכשילה את השמירה", rf.code === 200, String(rf.code));
+globalThis.fetch = okFetch;
 
 console.log("\n" + pass + " מתוך " + (pass + fail) + " עברו.");
 process.exit(fail ? 1 : 0);
