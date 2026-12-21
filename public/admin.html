@@ -1772,6 +1772,7 @@ function render(){
       (DATA.owner ? '<button class="mi" data-team="1">צוות המשרד</button>' : '')+
       (DATA.owner ? '<button class="mi" data-tpopen="1">התראת ניסיון</button>' : '')+
       (DATA.owner ? '<button class="mi" data-anopen="1">הודעה לכל המשתתפות</button>' : '')+
+      (DATA.owner ? '<button class="mi" data-mcrecon="1">בדיקה מול מניצ\'ט</button>' : '')+
       '<button class="mi" data-nfopen="1">תיקון שמות מהאקסל</button>'+
       '<button class="mi'+(VIEW==="probs"?" on":"")+'" data-v="probs">בעיות בגיליון'+(probsN?'<span class="mb">'+probsN+'</span>':'')+'</button>'+
       '<button class="mi'+(VIEW==="add"?" on":"")+'" data-v="add">הוספת משתתפת</button>'+
@@ -2734,6 +2735,8 @@ function render(){
 
   // התפריט נסגר בכל בחירה בתוכו, ובכל לחיצה על ☰ שוב.
   app.querySelectorAll("[data-menu]").forEach(function(el){ el.onclick=function(){ MENU = !MENU; render(); }; });
+  // v9.45: הדף של הבדיקה מול מניצ'ט נבנה בשרת, כמו תיקון השמות.
+  app.querySelectorAll("[data-mcrecon]").forEach(function(el){ el.onclick=function(){ location.href = "/admin.html?mcrecon"; }; });
   var menuEl = app.querySelector(".menu");
   if(menuEl) menuEl.addEventListener("click", function(){ if(MENU){ MENU = false; render(); } });
   app.querySelectorAll("[data-work]").forEach(function(el){ el.onclick=function(){
@@ -3553,7 +3556,12 @@ var m = location.search.match(/[?&]key=([^&]+)/);
 if(m){ KEY = decodeURIComponent(m[1]); try{ localStorage.setItem("mp_admin_key",KEY); }catch(e){} history.replaceState(null,"",location.pathname); }
 // **תיקון השמות השבועי, תצוגה מקדימה. v8.00.** admin.html?namefix מציג את הדוח עם המפתח
 // שכבר שמור במכשיר, כדי שלא יצטרכו להקליד אותו בכתובת. בלי מפתח שמור, המסך הרגיל.
-if(/[?&]namefix\b/.test(location.search) && KEY){
+if(/[?&]mcrecon\b/.test(location.search) && KEY){
+  var mcr = /[?&]run=1/.test(location.search) ? "&run=1" : "";
+  fetch("/api/admin?mcrecon&key="+encodeURIComponent(KEY)+mcr).then(function(r){ return r.text(); })
+    .then(function(t){ document.open(); document.write(t); document.close(); })
+    .catch(function(){ boot(); });
+} else if(/[?&]namefix\b/.test(location.search) && KEY){
   var nfx = (location.search.match(/[?&](run=1|max=\d+|mail=1)/g)||[]).map(function(x){ return "&"+x.slice(1); }).join("");
   fetch("/api/admin?namefix&key="+encodeURIComponent(KEY)+nfx).then(function(r){ return r.text(); })
     .then(function(t){ document.open(); document.write(t); document.close(); })
