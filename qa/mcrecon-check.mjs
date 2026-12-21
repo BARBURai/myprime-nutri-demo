@@ -6,7 +6,7 @@
 //   node qa/mcrecon-check.mjs
 
 import adminHandler from "../api/admin.js";
-import { reconDiff, reconTargets, reconRun, reconHtml, changeText, RECON_FOUND, RECON_DAY } from "../api/_mcrecon.js";
+import { reconDiff, reconTargets, reconRun, reconHtml, changeText, endOf, endText, noMailList, RECON_FOUND, RECON_DAY, RECON_NOMAIL } from "../api/_mcrecon.js";
 
 const KEY = "test-admin-key";
 process.env.ADMIN_KEY = KEY;
@@ -73,6 +73,43 @@ rr = await reconRun({ targets: tg, today: "2026-12-18", day: {}, cap: 2, find: a
 ok(rr.ran === 2 && rr.found["1"].kind === "multi", "עד התקרה, ושני אנשי קשר מסומנים");
 ok(reconHtml({ found: {}, last: null }).includes("הבדיקה עוד לא רצה"), "דף ריק");
 
+// ===== 1ב. סוף הגישה במניצ'ט. v9.47 =====
+const withEnd = (v, byId) => ({ id: "9", tags: [], custom_fields: [{ name: "WA_PHONE", value: "1" }, byId ? { id: 15235599, name: "שם אחר", value: v } : { name: "סוף גישה לתוכנית", value: v }] });
+ok(endOf(withEnd("2027-01-11T12:00:00+02:00")) === "2027-01-11", "השדה נקרא לפי השם");
+ok(endOf(withEnd("2027-01-11T12:00:00+02:00", true)) === "2027-01-11", "השדה נקרא לפי המספר גם אם השם שונה");
+ok(endOf(withEnd(null)) === "" && endOf({}) === "", "שדה ריק או חסר: ריק");
+const one = { "1": { email: "a", name: "א" } };
+const gr = async () => JSON.parse(JSON.stringify(row({})));
+const subEnd = (v) => { const x = sub({}); x.custom_fields.push({ name: "סוף גישה לתוכנית", value: v }); return x; };
+rr = await reconRun({ targets: { "972500000001": one["1"] }, today: "2026-12-18", day: {}, ends: { "972500000001": "2027-01-11" }, sent: { "972500000001": "2027-01-11" }, find: async () => ({ ok: true, list: [subEnd("2027-01-11T12:00:00+02:00")] }), getRow: gr });
+ok(rr.clear.includes("972500000001") && !rr.found["972500000001"], "התאריך במניצ'ט נכון: אינה ברשימה");
+rr = await reconRun({ targets: { "972500000001": one["1"] }, today: "2026-12-18", day: {}, ends: { "972500000001": "2027-01-11" }, sent: { "972500000001": "2027-01-11" }, find: async () => ({ ok: true, list: [subEnd("2026-12-25T12:00:00+02:00")] }), getRow: gr });
+let fe = rr.found["972500000001"];
+ok(fe && fe.kind === "end" && fe.endIssue.want === "2027-01-11" && fe.endIssue.have === "2026-12-25" && !fe.endIssue.pending, "תאריך אחר במניצ'ט, והשרת חושב שכתב: בעיה אמיתית");
+ok(!rr.clear.includes("972500000001"), "ולא מנוקה מהרשימה");
+rr = await reconRun({ targets: { "972500000001": one["1"] }, today: "2026-12-18", day: {}, ends: { "972500000001": "2027-01-11" }, sent: {}, find: async () => ({ ok: true, list: [sub({})] }), getRow: gr });
+fe = rr.found["972500000001"];
+ok(fe && fe.kind === "end" && fe.endIssue.have === "" && fe.endIssue.pending, "חסר במניצ'ט והשרת עוד לא כתב: ממתין");
+rr = await reconRun({ targets: { "972500000001": one["1"] }, today: "2026-12-18", day: {}, ends: { "972500000001": "2027-01-11" }, sent: { "972500000001": "2027-01-11" }, find: async () => ({ ok: true, list: [subEnd("")] }), getRow: async () => row({}) });
+ok(rr.found["972500000001"] && rr.found["972500000001"].endIssue && rr.found["972500000001"].endIssue.have === "", "נמחק במניצ'ט אחרי שנכתב: מופיע");
+rr = await reconRun({ targets: { "972500000001": one["1"] }, today: "2026-12-18", day: {}, find: async () => ({ ok: true, list: [sub({})] }), getRow: gr });
+ok(!rr.found["972500000001"], "בלי רשימת תאריכים (תקלה בקריאה): לא משווים את השדה");
+rr = await reconRun({ targets: { "972500000001": one["1"] }, today: "2026-12-18", day: {}, ends: { "972500000001": "2027-01-11" }, sent: { "972500000001": "2027-01-11" }, find: async () => ({ ok: true, list: [(() => { const x = subEnd("2026-12-25"); x.tags.push({ name: "360 ביטלה ❌❌❌" }); return x; })()] }), getRow: gr });
+fe = rr.found["972500000001"];
+ok(fe && fe.kind === "diff" && fe.endIssue && fe.changes.some((e) => e.field === "mc:cancelled"), "ביטול וגם תאריך שונה: שניהם מוצגים");
+ok(endText({ want: "2027-01-11", have: "2026-12-25", pending: false }) === "סוף גישה: לפי השרת 11.01.2027, במניצ'ט 25.12.2026", "נוסח התאריך השונה");
+ok(endText({ want: "2027-01-11", have: "", pending: true }).includes("במניצ'ט ריק") && endText({ want: "2027-01-11", have: "", pending: true }).includes("ייכתב בריצה הקרובה"), "נוסח הממתין");
+const nm = noMailList([
+  { phone: "1", first: "יהודית", last: "ש", start: "2026-11-15", end: "2027-05-15", sheetNewApp: true },
+  { phone: "2", start: "2026-11-15", end: "2027-05-15", sheetNewApp: false },
+  { phone: "3", start: "2026-11-15", end: "2027-05-15", sheetNewApp: true, cancelled: true },
+  { phone: "4", start: "2025-01-05", end: "2025-06-01", sheetNewApp: true },
+  { phone: "5", start: "", sheetNewApp: true },
+], "2026-12-21");
+ok(nm.length === 1 && nm[0].phone === "1" && nm[0].name === "יהודית ש", "בלי מייל: רק באפליקציה החדשה, לא ביטלה, עם התחלה, והגישה פתוחה");
+const h2 = reconHtml({ found: {}, last: null, noMail: nm });
+ok(h2.includes("אין להן מייל") && h2.includes("יהודית ש") && h2.includes("חסר מייל"), "הדף מציג את מי שאין לה מייל ואת הדרך לתקן");
+
 // ===== 2. דרך api/admin.js האמיתי =====
 const HDR = `ID,F_NAME,L_NAME,CF_EMAIL,${START},ביטלה,קבוצה,חודשי גישה נוספים,SMART,GLOW-FULL,אפליקציית תזונה`;
 const CSV = [HDR,
@@ -81,10 +118,11 @@ const CSV = [HDR,
   `972500000003,ג,ג,c@x.com,${S1} 12:00,,א,,TRUE,,`,          // קג'אבי, לא נבדקת
   `972500000004,ד,ד,d@x.com,${OLD} 12:00,,א,,TRUE,,TRUE`,     // נגמר, לא נבדקת
   `972500000005,ה,ה,e@x.com,${S2} 12:00,,ב,,TRUE,,TRUE`,      // לא נמצאת במניצ'ט
+  `972500000006,ו,בלי מייל,,${S2} 12:00,,ב,,TRUE,,TRUE`,     // אין מייל: אינה נבדקת, ומופיעה ברשימה נפרדת
 ].join("\n");
 
 let store = { hash: {}, kv: {} };
-let mcLog = [], mcFail = false;
+let mcLog = [], mcFail = false, endVal2 = "";
 const srow = (phone, email, start, extra) => JSON.stringify({ cells: { ID: phone, CF_EMAIL: email, [START]: start + "T12:00:00+02:00", "קבוצה": extra.g, SMART: extra.s ? "TRUE" : "" }, tags: extra.s ? ["SMART"] : [], src: "mc" });
 store.hash["mc:rows"] = {
   "972500000001": srow("972500000001", "a@x.com", S1, { g: "א", s: true }),
@@ -108,7 +146,7 @@ function run(cmd, a, ...rest) {
 const mcContact = (v) => {
   const base = { WA_PHONE: v, [START]: "", "קבוצה": "" };
   if (v === "972500000001") return { id: "1", custom_fields: Object.entries({ ...base, CF_EMAIL: "a@x.com", [START]: S1 + "T12:00:00+02:00", "קבוצה": "א" }).map(([name, value]) => ({ name, value })), tags: [{ name: "SMART" }, { name: "360 ביטלה ❌❌❌" }] };
-  if (v === "972500000002") return { id: "2", custom_fields: Object.entries({ ...base, CF_EMAIL: "b@x.com", [START]: S2 + "T12:00:00+02:00", "קבוצה": "ב" }).map(([name, value]) => ({ name, value })), tags: [] };
+  if (v === "972500000002") return { id: "2", custom_fields: Object.entries({ ...base, CF_EMAIL: "b@x.com", [START]: S2 + "T12:00:00+02:00", "קבוצה": "ב", ...(endVal2 ? { "סוף גישה לתוכנית": endVal2 } : {}) }).map(([name, value]) => ({ name, value })), tags: [] };
   return null;
 };
 globalThis.fetch = async (url, opts) => {
@@ -161,9 +199,32 @@ ok(JSON.stringify(store.hash["mc:rows"]) === rowsBefore, "השורות בשרת 
 const found = store.hash[RECON_FOUND] || {};
 const f1 = found["972500000001"] && JSON.parse(found["972500000001"]);
 ok(f1 && f1.kind === "diff" && f1.changes.some((e) => e.field === "mc:cancelled"), "הביטול נמצא");
-ok(!found["972500000002"], "הזהה אינה ברשימה");
+// v9.47: לזהה אין תאריך סוף גישה במניצ'ט, והשרת עוד לא כתב אותו: מופיעה כממתינה בלבד
+const f2 = found["972500000002"] && JSON.parse(found["972500000002"]);
+ok(f2 && f2.kind === "end" && f2.endIssue.pending && f2.endIssue.have === "" && !f2.changes.length, "בלי תאריך במניצ'ט: מופיעה כממתינה, קיבלתי " + JSON.stringify(f2));
+const want2 = f2 && f2.endIssue.want;
+const nmStored = JSON.parse(store.kv[RECON_NOMAIL] || "[]");
+ok(nmStored.length === 1 && nmStored[0].phone === "972500000006", "מי שאין לה מייל נשמרה ברשימה הנפרדת, קיבלתי " + JSON.stringify(nmStored));
 ok(found["972500000005"] && JSON.parse(found["972500000005"]).kind === "notfound", "מי שלא נמצאה ברשימה");
 ok(Object.keys(store.hash[RECON_DAY] || {}).length === 3, "שלוש סומנו כנבדקו היום");
+
+// השרת כתב, ובמניצ'ט כתוב אותו תאריך: יוצאת מהרשימה למחרת
+store.hash["mc:endsent"] = { "972500000002": want2 };
+endVal2 = want2 + "T12:00:00+02:00";
+store.hash[RECON_DAY] = {};
+r = await call({ mcrecon: "" }, { authorization: "Bearer cron-s" });
+ok(!(store.hash[RECON_FOUND] || {})["972500000002"], "התאריך במניצ'ט תואם: יוצאת מהרשימה");
+// ומישהו שינה אותו ביד במניצ'ט: חוזרת, הפעם כבעיה אמיתית
+endVal2 = "2026-01-01T12:00:00+02:00";
+store.hash[RECON_DAY] = {};
+r = await call({ mcrecon: "" }, { authorization: "Bearer cron-s" });
+const f2b = (store.hash[RECON_FOUND] || {})["972500000002"] && JSON.parse(store.hash[RECON_FOUND]["972500000002"]);
+ok(f2b && f2b.kind === "end" && !f2b.endIssue.pending && f2b.endIssue.have === "2026-01-01", "שינוי ביד במניצ'ט: בעיה אמיתית");
+ok(mcLog.every((c) => c.path.startsWith("/fb/subscriber/findByCustomField") && c.method === "GET"), "גם כאן למניצ'ט רק קריאות");
+ok(JSON.stringify(store.hash["mc:rows"]) === rowsBefore && JSON.stringify(store.hash["mc:endsent"]) === JSON.stringify({ "972500000002": want2 }), "לא נכתב דבר לשורות ולא למה שהשרת כתב");
+endVal2 = want2 + "T12:00:00+02:00";
+store.hash[RECON_DAY] = {};
+await call({ mcrecon: "" }, { authorization: "Bearer cron-s" });
 
 // ריצה שנייה באותו יום: אין פנייה למניצ'ט
 mcLog = [];
@@ -188,6 +249,7 @@ ok(r.code === 200 && r.body.ran === 3, "המנהל מריץ סבב");
 r = await call({ mcrecon: "", key: KEY });
 ok(r.code === 200 && String(r.headers["content-type"]).includes("text/html") && r.sent.includes("סומנה במניצ'ט כמבטלת 360") && r.sent.includes("לובה"), "הדף מציג את הביטול ואת השם");
 ok(r.sent.includes("לא נמצאו במניצ'ט לפי הטלפון"), "הדף מציג את מי שלא נמצאה");
+ok(r.sent.includes("אין להן מייל") && r.sent.includes("בלי מייל"), "הדף מציג את מי שאין לה מייל");
 ok(JSON.stringify(store.hash["mc:rows"]) === rowsBefore, "בסוף, השורות בשרת לא השתנו");
 
 console.log(`mcrecon-check: ${pass} עברו, ${fail} נכשלו`);

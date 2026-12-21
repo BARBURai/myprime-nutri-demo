@@ -50,10 +50,10 @@ import { SUB_HASH, SUB_PLAN_TAG_IDS, SUB_CANCEL_TAG, SUB_DECLINE_TAG, SUB_UNTIL_
 import { fetchPayments } from "./_payments.js";
 import { loadTargets, summary as announceSummary, sendAll as announceSend, announceLock, ANNOUNCE_TAG, ANNOUNCE_LOG, isQuietDay as announceQuiet } from "./_announce.js";
 import { cleanEmail } from "./_email.js";
-import { endSync, END_SENT_KEY, MC_END_FIELD, APP_TAG, contPushTargets, CONT_END_KEY } from "./_endsync.js";
+import { endSync, endTargets, END_SENT_KEY, MC_END_FIELD, APP_TAG, contPushTargets, CONT_END_KEY } from "./_endsync.js";
 import { validEv as contValidEv, recordEv as contRecord, contStats, day70List, addDay70 } from "./_contev.js";
 import { validCrash, recordCrash } from "./_crash.js";
-import { reconTargets, reconRun, reconHtml, RECON_FOUND, RECON_DAY, RECON_LAST, RECON_CAP } from "./_mcrecon.js";
+import { reconTargets, reconRun, reconHtml, noMailList, RECON_FOUND, RECON_DAY, RECON_LAST, RECON_CAP, RECON_NOMAIL } from "./_mcrecon.js";
 
 async function redis(base, token, ...args) {
   const r = await fetch(`${base}/${args.map(encodeURIComponent).join("/")}`, {
@@ -153,7 +153,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "9.46";
+const ADMIN_VERSION = "9.47";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -1061,11 +1061,16 @@ export default async function handler(req, res) {
         const today = body.today || israelDay(0);
         const targets = reconTargets(body.women, today);
         const day = toObj(await redisPost(RU, RT, ["HGETALL", RECON_DAY]));
+        // v9.47: סוף הגישה שהשרת מחשב, ומה שהוא כבר כתב. תקלה בקריאה: לא משווים את השדה בריצה הזאת.
+        const ends = endTargets(body.women, today);
+        let sentEnd = null;
+        try { sentEnd = toObj(await redisPost(RU, RT, ["HGETALL", END_SENT_KEY])); } catch (e) { sentEnd = null; }
+        try { await redisPost(RU, RT, ["SET", RECON_NOMAIL, JSON.stringify(noMailList(body.noEmail, today)), "EX", "604800"]); } catch (e) {}
         mcPace = 150;
         let out;
         try {
           out = await reconRun({
-            targets, today, day,
+            targets, today, day, ends: sentEnd ? ends : null, sent: sentEnd,
             cap: Math.min(300, Math.max(1, parseInt(req.query.cap, 10) || RECON_CAP)),
             find: async (phone) => {
               const f = await mc(`/fb/subscriber/findByCustomField?field_id=${MC_WA_PHONE_FIELD}&field_value=${encodeURIComponent(phone)}`);
@@ -1098,9 +1103,11 @@ export default async function handler(req, res) {
       const found = {};
       for (const [p, raw] of Object.entries(toObj(await redisPost(RU, RT, ["HGETALL", RECON_FOUND])))) { try { found[p] = JSON.parse(raw); } catch (e) {} }
       if (!last) { try { last = JSON.parse(await redisPost(RU, RT, ["GET", RECON_LAST]) || "null"); } catch (e) { last = null; } }
-      if (req.query.format === "json") return res.status(200).json({ ok: true, last, found });
+      let noMail = [];
+      try { noMail = JSON.parse(await redisPost(RU, RT, ["GET", RECON_NOMAIL]) || "[]"); } catch (e) { noMail = []; }
+      if (req.query.format === "json") return res.status(200).json({ ok: true, last, found, noMail });
       res.setHeader("content-type", "text/html; charset=utf-8");
-      return res.status(200).send(reconHtml({ found, last }));
+      return res.status(200).send(reconHtml({ found, last, noMail }));
     } catch (e) { mcPace = 0; return res.status(500).json({ ok: false, error: "mcrecon_failed" }); }
   }
   // הסריקה היומית שמורידה את התגית כשהמנוי הסתיים. מוורסל בלבד.
