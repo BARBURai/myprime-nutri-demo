@@ -34,6 +34,7 @@ export function cleanCode(c) {
 }
 const parse = (raw) => { try { return raw ? JSON.parse(raw) : null; } catch (e) { return null; } };
 const cleanEmail = (e) => String(e || "").trim().toLowerCase();
+import { cleanEmail as cleanEmailFull } from "./_email.js";
 const digits = (p) => String(p || "").replace(/[^\d]/g, "").replace(/^0/, "972");
 
 // מה שהשער צריך: כמה חודשים להוסיף, והקוד שלה. **תקלה מחזירה אפס חודשים ובלי קוד**, ולעולם
@@ -129,6 +130,39 @@ export async function promoCharge(body, rpost) {
     try { await rpost(["HDEL", PROMO_NOV26, email]); } catch (e2) {}
     return { status: 502, json: { ok: false, error: "save_failed" } };
   }
+}
+
+// **"פותחות שנה חדשה" לסמארט. v9.49.** רון, 24.12.2026: "כל מי שקונה סמארט בתקופת המבצע
+// מקבלת 28 יום נוספים, גם אם כבר קיבלה את המתנה של נובמבר." אותה הטבה ואותו מסלול של
+// נובמבר, בסימון נפרד (`promo:ny27`), ולכן קונת נובמבר אינה נחסמת. פעם אחת לכל אישה בחלון.
+// הימים נוספים ל-`pd`, שהשער קורא, ונרשמים גם ב-`py`, כדי שמסך הניהול יידע לפרק אותם.
+// 25.12.2026 00:00 עד 2.1.2027 23:59:59, שעון ישראל (חורף, UTC+2), לפי שעת התשלום.
+export const PROMO_NY27 = "promo:ny27";
+export const PROMO_NY_FROM = Date.UTC(2026, 11, 24, 22, 0, 0);
+export const PROMO_NY_TO = Date.UTC(2027, 0, 2, 22, 0, 0);
+export async function promoChargeNy(body, rpost) {
+  const b = body && typeof body === "object" ? body : {};
+  // כולל תווים נסתרים (v8.68), כדי שהימים יירשמו תחת הכתובת שהשער קורא.
+  const email = cleanEmailFull(b.email);
+  const order = String(b.orderId || b.order || "").trim();
+  const paid = Date.parse(String(b.paidAt || ""));
+  if (!email || !order || !Number.isFinite(paid)) return { status: 400, json: { ok: false, error: "bad_body" } };
+  if (paid < PROMO_NY_FROM || paid >= PROMO_NY_TO) return { status: 200, json: { ok: true, skipped: "outside_window" } };
+  if (Number(await rpost(["HSETNX", PROMO_NY27, email, JSON.stringify({ order, paidAt: new Date(paid).toISOString() })])) !== 1) return { status: 200, json: { ok: true, already: true } };
+  try {
+    const fb = parse(await rpost(["HGET", REF_BONUS, email])) || {};
+    await rpost(["HSET", REF_BONUS, email, JSON.stringify({ ...fb, pd: (Number(fb.pd) || 0) + PROMO_DAYS, py: (Number(fb.py) || 0) + PROMO_DAYS })]);
+    return { status: 200, json: { ok: true, email, days: PROMO_DAYS, promo: "ny27" } };
+  } catch (e) {
+    try { await rpost(["HDEL", PROMO_NY27, email]); } catch (e2) {}
+    return { status: 502, json: { ok: false, error: "save_failed" } };
+  }
+}
+// הקנייה עוברת בשתי ההטבות, וכל אחת בודקת את החלון שלה. לכל היותר אחת חלה.
+export async function promoChargeAll(body, rpost) {
+  const paid = Date.parse(String((body && body.paidAt) || ""));
+  if (Number.isFinite(paid) && paid >= PROMO_NY_FROM) return promoChargeNy(body, rpost);
+  return promoCharge(body, rpost);
 }
 
 // **מבצע בלאק נובמבר ל-360. v8.44.** רון, 4.11.2026: מי שקונה 360 במבצע מקבלת 9 חודשי גישה,
