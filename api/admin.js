@@ -30,7 +30,7 @@ import { ingest as mcIngest, secretOk as mcSecretOk, status as mcStatus, importS
 import { readXlsx } from "./_xlsx.js";
 import { parseKey, driveDownload } from "./_gdrive.js";
 import { excelIndex, targets as nameTargets, run as nameRun, mailHtml as nameMail, CAP as NAME_CAP } from "./_namefix.js";
-import { REF_BONUS, REF_BY, REF_MINE, REF_CODE, REF_CREDIT, PROMO_NOV26, PROMO360_KEY, refCharge, refKeyOk, promoCharge, refLink, promo360Charge, PROMO360_START, PROMO360_MONTHS } from "./_ref.js";
+import { REF_BONUS, REF_BY, REF_MINE, REF_CODE, REF_CREDIT, PROMO_NOV26, PROMO_NY27, PROMO360_KEY, refCharge, refKeyOk, promoChargeAll, refLink, promo360Charge, PROMO360_START, PROMO360_MONTHS } from "./_ref.js";
 import { recordPurchase, paidUnregistered, payWatch } from "./_paywatch.js";
 import { HIST_KEY, histAdd } from "./_mcsync.js";
 // v8.71: קנייה שדף התשלום מדווח נרשמת ביומן שלה. פעם אחת לכל מספר הזמנה, ותקלה נבלעת.
@@ -153,7 +153,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "9.48";
+const ADMIN_VERSION = "9.49";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -468,7 +468,7 @@ async function whoIs(key, RU, RT) {
 // survives the change on the device she is already using.
 const MOVE_HASHES = ["admin:overrides", "admin:seen", "admin:usage", SUB_HASH];
 // v8.62: מה שהשער והמשרד קוראים לפי המייל, ושאסור לדרוס אצל הכתובת החדשה.
-const MOVE_HASHES_NX = [REF_BONUS, REF_MINE, REF_CREDIT, REF_BY, PROMO_NOV26, PROMO360_KEY, PROMO360_START, "notes:replies", "notes:pending"];
+const MOVE_HASHES_NX = [REF_BONUS, REF_MINE, REF_CREDIT, REF_BY, PROMO_NOV26, PROMO_NY27, PROMO360_KEY, PROMO360_START, "notes:replies", "notes:pending"];
 const MOVE_KEYS_NX = ["notes:", "bk:hist:", "ai:photos:", "bkmail:", LOG_OLD];
 async function moveRecords(RU, RT, from, to) {
   const moved = [], kept = [];
@@ -915,7 +915,7 @@ export default async function handler(req, res) {
       // "שילמו ולא נרשמו", v8.50: כל קנייה נרשמת, גם מחוץ לחלון של ההטבה.
       await recordPurchase(body, "SMART", (cmd) => redisPost(RU, RT, cmd));
       await histBuy(body, "SMART", (cmd) => redisPost(RU, RT, cmd));
-      const out = await promoCharge(body, (cmd) => redisPost(RU, RT, cmd));
+      const out = await promoChargeAll(body, (cmd) => redisPost(RU, RT, cmd));
       return res.status(out.status).json(out.json);
     } catch (e) { return res.status(500).json({ ok: false, error: "store_failed" }); }
   }
@@ -2478,7 +2478,7 @@ JSON בלבד, בלי שום טקסט אחר:
       bf26: bf26 ? { paidAt: bf26.paidAt || "", order: bf26.order || "" } : null,
       // חברה מביאה חברה: כמה הזמינה, כמה חודשים, ודרך מי הגיעה. v8.39.
       refCode: solo === 10 ? (refMine[w.email] || "") : "",
-      ref: refB ? { friends: Number(refB.f) || 0, months: refMonths, days: refDays, from: (() => { try { return refBy[w.email] ? JSON.parse(refBy[w.email]).from || "" : ""; } catch (e) { return ""; } })() } : null,
+      ref: refB ? { friends: Number(refB.f) || 0, months: refMonths, days: refDays, ny: refB ? Math.min(refDays, Math.max(0, Number(refB.py) || 0)) : 0, from: (() => { try { return refBy[w.email] ? JSON.parse(refBy[w.email]).from || "" : ""; } catch (e) { return ""; } })() } : null,
       // `override` is only in force while it carries a date. The log survives a clearing, so
       // the office can always see what was done and by whom.
       // **התאריך שהמשרד מקליד, לפני התוספות. v8.46.** חודשי חברה מביאה חברה וימי הטבת

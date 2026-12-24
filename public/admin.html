@@ -551,10 +551,13 @@ function dateSync(em){
 // **מה יתווסף לתאריך שהמשרד מקליד. v8.46.** השער מוסיף לו את חודשי חברה מביאה חברה ואת
 // ימי הטבת נובמבר (`api/_product.js`), והשדה לא אמר את זה. החשבון כאן זהה לשם: קודם
 // חודשים לפי לוח השנה, ואחר כך ימים.
-function untilAddText(iso, m, d){
+// ימי "פותחות שנה חדשה" (v9.49) הם חלק מ-d, ו-y אומר כמה מהם.
+function untilAddText(iso, m, d, y){
   var parts = [];
+  y = Math.min(d, Math.max(0, y||0));
   if(m > 0) parts.push((m === 1 ? "חודש אחד" : m+" חודשים")+" של חברה מביאה חברה");
-  if(d > 0) parts.push(d+" יום של הטבת נובמבר");
+  if(d - y > 0) parts.push((d - y)+" יום של הטבת נובמבר");
+  if(y > 0) parts.push(y+" יום של פותחות שנה חדשה");
   if(!parts.length || !/^\d{4}-\d{2}-\d{2}$/.test(String(iso||""))) return "";
   var p = String(iso).split("-");
   var x = new Date(Date.UTC(+p[0], +p[1]-1, +p[2]));
@@ -563,14 +566,14 @@ function untilAddText(iso, m, d){
   return "לתאריך הזה יתווספו "+parts.join(" ו-")+". הגישה בפועל: עד "+il(x.toISOString().slice(0,10))+".";
 }
 function untilAddNote(w, iso){
-  var m = (w.ref && w.ref.months) || 0, d = (w.ref && w.ref.days) || 0;
+  var m = (w.ref && w.ref.months) || 0, d = (w.ref && w.ref.days) || 0, y = (w.ref && w.ref.ny) || 0;
   if(!(m > 0 || d > 0)) return "";
-  return '<div class="note" id="ua_'+esc(w.email)+'" data-m="'+m+'" data-d="'+d+'">'+esc(untilAddText(iso, m, d))+'</div>';
+  return '<div class="note" id="ua_'+esc(w.email)+'" data-m="'+m+'" data-d="'+d+'" data-y="'+y+'">'+esc(untilAddText(iso, m, d, y))+'</div>';
 }
 function untilAddRefresh(em){
   var el = document.getElementById("ua_"+em), inp = document.getElementById("d_"+em);
   if(!el || !inp) return;
-  el.textContent = untilAddText(inp.value, parseInt(el.getAttribute("data-m"),10)||0, parseInt(el.getAttribute("data-d"),10)||0);
+  el.textContent = untilAddText(inp.value, parseInt(el.getAttribute("data-m"),10)||0, parseInt(el.getAttribute("data-d"),10)||0, parseInt(el.getAttribute("data-y"),10)||0);
 }
 function dateSet(em, iso){
   var p = String(iso).split("-");
@@ -1903,7 +1906,10 @@ function render(){
       lines.push(['חברה מביאה חברה', 'הגיעה דרך '+rn+' · +1 חודש']);
     }
     // הטבת נובמבר 2026, v8.41.
-    if (w.ref && w.ref.days) lines.push(['הטבת נובמבר', '+'+w.ref.days+' יום']);
+    // ו"פותחות שנה חדשה", v9.49: אותם ימים בשדה אחד, ו-ny אומר כמה מהם של המבצע החדש.
+    var nyD = (w.ref && w.ref.ny) || 0, novD = ((w.ref && w.ref.days) || 0) - nyD;
+    if (novD > 0) lines.push(['הטבת נובמבר', '+'+novD+' יום']);
+    if (nyD > 0) lines.push(['פותחות שנה חדשה', '+'+nyD+' יום']);
     // מבצע בלאק נובמבר ל-360, v8.44. הנוסח אושר על ידי רון.
     if (w.bf26) lines.push(['מבצע בלאק נובמבר', '+3 חודשים']);
     // שיעורי הבונוס פתוחים כל עוד היא נכנסת לאפליקציה, ונסגרים יחד איתה.
