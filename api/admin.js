@@ -48,6 +48,7 @@ import { addDaysYmd } from "./_product.js";
 import { addMonthsYmd } from "./_product.js";
 import { SUB_HASH, SUB_PLAN_TAG_IDS, SUB_CANCEL_TAG, SUB_DECLINE_TAG, SUB_UNTIL_FIELD, SUB_NEXT_FIELD_ID, SUB_UNTIL_FIELD_ID, handleEvent as subEvent, SUB_PHOTO_LIMIT, secretOk as subSecretOk, handleCharge as subCharge, sweep as subSweep, cancelSub, selfCancel, addMonthIso as subAddMonth, payRecurringUrl, parseRec as parseSubRec, subStatus, subPhotoKey, recPlan, shifted as subShifted } from "./_sub.js";
 import { fetchPayments } from "./_payments.js";
+import { readPings } from "./_pings.js";
 import { loadTargets, summary as announceSummary, sendAll as announceSend, announceLock, ANNOUNCE_TAG, ANNOUNCE_LOG, isQuietDay as announceQuiet } from "./_announce.js";
 import { cleanEmail } from "./_email.js";
 import { endSync, endTargets, END_SENT_KEY, MC_END_FIELD, APP_TAG, contPushTargets, CONT_END_KEY } from "./_endsync.js";
@@ -153,7 +154,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "9.49";
+const ADMIN_VERSION = "9.50";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -1542,6 +1543,14 @@ export default async function handler(req, res) {
       const list = (Array.isArray(raw) ? raw : []).map((x) => { try { return JSON.parse(x); } catch (e) { return null; } }).filter(Boolean).reverse();
       return res.status(200).json({ ok: true, log: list });
     } catch (e) { return res.status(200).json({ ok: false, error: "logold_failed" }); }
+  }
+
+  // **v9.50: הפניות שנענו דרך פינג, כשלשונית "פניות" נפתחת.** צ'אט התמיכה כותב
+  // `ping:hist:<טלפון>` (RPUSH, JSON לכל פנייה). לכל קוד של המשרד, קריאה בלבד, 200 אחרונות,
+  // החדשה ראשונה. **טקסט של לקוחות, ולכן לא נכתב ללוג ואינו עובר ברשימה הכללית.**
+  if (req.method === "GET" && req.query.pings !== undefined) {
+    const out = await readPings(req.query.pings, RU, RT);
+    return res.status(200).json(out);
   }
 
   // **v8.65: התשלומים שלה בקארדקום, כשלשונית "תשלומים" נפתחת.** ראה `api/_payments.js`.
