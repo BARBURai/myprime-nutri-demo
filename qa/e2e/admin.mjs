@@ -110,6 +110,7 @@ async function open(browser, device, patch) {
   const posts = [];
   const usageCalls = [];
   const payCalls = [];
+  const pingCalls = [];
   await ctx.route("**/api/**", (route) => {
     const url = route.request().url();
     const json = (b) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(b) });
@@ -149,6 +150,13 @@ async function open(browser, device, patch) {
       if (DATA0.__payDelay) return new Promise((r) => setTimeout(r, DATA0.__payDelay)).then(() => json(body));
       return json(body);
     }
+    // לשונית "פניות", v9.50. `__pings` הוא מה שהשרת מחזיר, ו-`__pingDelay` מעכב כדי לראות את הטעינה.
+    if (url.includes("pings=")) {
+      pingCalls.push(url);
+      const body = DATA0.__pings || { ok: true, pings: [] };
+      if (DATA0.__pingDelay) return new Promise((r) => setTimeout(r, DATA0.__pingDelay)).then(() => json(body));
+      return json(body);
+    }
     if (url.includes("codes=1")) return json({ ok: true, codes: [] });
     // שורת המצב של מניצ'ט, v7.66.
     if (url.includes("mcstatus=")) return json(DATA0.__mc || { ok: false });
@@ -167,7 +175,7 @@ async function open(browser, device, patch) {
   await page.goto(BASE, { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(700);
   await page.addStyleTag({ content: "*,*::before,*::after{animation:none!important;transition:none!important}" }).catch(() => {});
-  return { ctx, page, errors, posts, usageCalls, payCalls };
+  return { ctx, page, errors, posts, usageCalls, payCalls, pingCalls };
 }
 
 // שבע האפשרויות בתפריט, ולאיזה שדה כל אחת אמורה לקפוץ.
@@ -182,6 +190,51 @@ const ACTIONS = [
 ];
 
 const CHECKS = [
+  {
+    // v9.50: לשונית "פניות". נטענת רק כשנפתחת, החדשה למעלה, טקסט הלקוחה לעולם אינו HTML.
+    name: "פניות: לשונית בכרטיס, נטענת רק כשנפתחת",
+    async run(browser, device) {
+      const PS = [
+        { id: "b", at: "24.12.2026 10:00", q: "שאלה שנייה", sentAt: "24.12.2026 11:00", a: "תשובה שנייה" },
+        { id: "a", at: "20.12.2026 09:00", q: "<b>x</b><script>window.__pwn=1</script>\nשורה 2", sentAt: "20.12.2026 09:30", a: "ענינו" },
+      ];
+      const o = await open(browser, device, (d) => Object.assign(d, { owner: false, __pings: { ok: true, pings: PS }, __pingDelay: 800 }));
+      const p = o.page;
+      await p.locator('[data-open="lior5066@gmail.com"]').first().click(); await p.waitForTimeout(300);
+      const before = o.pingCalls.length;
+      const tab = await p.locator('[data-tab="ping"]').count();
+      await p.locator('[data-tab="ping"]').first().click(); await p.waitForTimeout(150);
+      const loading = (await p.locator('[data-pingstate="loading"]').innerText().catch(() => "")).trim();
+      await p.waitForTimeout(1000);
+      const rows = (await p.locator(".pingrow").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+      const bold = await p.locator(".pingrow b").count();
+      const pwn = await p.evaluate(() => window.__pwn || 0);
+      const br = await p.locator(".pingrow br").count();
+      const call = o.pingCalls[0] || "";
+      await p.locator('[data-tab="info"]').first().click(); await p.waitForTimeout(150);
+      await p.locator('[data-tab="ping"]').first().click(); await p.waitForTimeout(300);
+      const calls = o.pingCalls.length;
+      await o.ctx.close();
+      const e = await open(browser, device, (d) => Object.assign(d, { __pings: { ok: false, error: "pings_failed" } }));
+      await e.page.locator('[data-open="lior5066@gmail.com"]').first().click(); await e.page.waitForTimeout(300);
+      await e.page.locator('[data-tab="ping"]').first().click(); await e.page.waitForTimeout(400);
+      const failTxt = (await e.page.locator('[data-pingstate]').innerText()).trim();
+      await e.ctx.close();
+      const n = await open(browser, device);
+      await n.page.locator('[data-open="lior5066@gmail.com"]').first().click(); await n.page.waitForTimeout(300);
+      await n.page.locator('[data-tab="ping"]').first().click(); await n.page.waitForTimeout(400);
+      const noneTxt = (await n.page.locator('[data-pingstate]').innerText()).trim();
+      await n.ctx.close();
+      const errs = o.errors.concat(e.errors, n.errors);
+      const ok = before === 0 && tab === 1 && loading === "טוען פניות..." && rows.length === 2
+        && rows[0] === "כתבה ב-24.12.2026 10:00 שאלה שנייה ענינו ב-24.12.2026 11:00 תשובה שנייה"
+        && rows[1].includes("<b>x</b><script>") && bold === 0 && pwn === 0 && br === 1
+        && call.includes("pings=972501111111") && calls === 1
+        && failTxt === "הפניות לא נטענו. אפשר לנסות שוב בעוד רגע." && noneTxt === "עדיין אין פניות שמורות."
+        && !errs.length;
+      return { ok, detail: `לפני ${before} · לשונית ${tab} · "${loading}" · "${rows[0]}" | "${(rows[1]||"").slice(0,40)}" · b ${bold} · br ${br} · פניות ${calls} · ${call.slice(-40)} · "${failTxt}" · "${noneTxt}" · שגיאות ${errs[0] || "אין"}` };
+    },
+  },
   {
     // v8.65: לשונית "תשלומים". נטענת רק כשנפתחת, עם טעינה, שורות, זיכוי, ריק ותקלה. גם לפקידה.
     name: "תשלומים: לשונית בכרטיס, נטענת רק כשנפתחת",
@@ -657,7 +710,7 @@ const CHECKS = [
     },
   },
   {
-    name: "כל שבע הלשוניות נפתחות בלי שגיאה",
+    name: "כל שמונה הלשוניות נפתחות בלי שגיאה",
     async run(browser, device) {
       const { ctx, page, errors } = await open(browser, device);
       await page.locator("[data-open]").first().click();
@@ -669,7 +722,7 @@ const CHECKS = [
       }
       const body = await page.locator(".tabwrap").count();
       await ctx.close();
-      return { ok: tabs === 7 && body === 1 && errors.length === 0, detail: `לשוניות ${tabs} · שגיאות ${errors[0] || "אין"}` };
+      return { ok: tabs === 8 && body === 1 && errors.length === 0, detail: `לשוניות ${tabs} · שגיאות ${errors[0] || "אין"}` };
     },
   },
   {
