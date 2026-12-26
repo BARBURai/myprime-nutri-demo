@@ -830,6 +830,11 @@ export default async function handler(req, res) {
     // Durable last-seen for the admin screen. The act: flag above lives two days, which is
     // all the morning notification needs but not enough to answer "when was she last here".
     try { await redis(RU, RT, "HSET", "admin:seen", email, israelDay(0)); } catch (e) { /* never worth failing a login */ }
+    // v9.51: הפעם הראשונה שנכנסה מהאפליקציה המותקנת, לשדה "מצב התקנה" במניצ'ט
+    // (`api/_instsync.js`). HSETNX, ולכן לעולם לא נדרס ולא חוזר אחורה.
+    if (req.query && req.query.inst === "1") {
+      try { await redis(RU, RT, "HSETNX", "admin:inst", email, israelDay(0)); } catch (e) { /* never worth failing a login */ }
+    }
     try { await redis(RU, RT, "SET", `act:${israelDay(0)}:${email}`, "1", "EX", 172800); } catch (e) { /* a flag is never worth failing a login over */ }
     // Entitlement to the מיי פריים Glow bonus, so api/bunny-token.js can refuse to sign
     // those videos for anyone else. Rewritten on every entry and deleted the moment the
