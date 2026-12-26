@@ -584,6 +584,14 @@ function usageAddSeconds(today, sec) {
   usageSave(u);
 }
 // שימוש בכלי מסוים. מונה בלבד, בלי מה שהוקלד ובלי מה שנבחר.
+// v9.51: השער רושם את הפעם הראשונה שנכנסה מהאפליקציה המותקנת, לשדה "מצב התקנה" במניצ'ט.
+function instParam() {
+  try {
+    const st = (typeof window !== "undefined" && window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || (typeof navigator !== "undefined" && navigator.standalone === true);
+    return st ? "&inst=1" : "";
+  } catch (e) { return ""; }
+}
+
 function usageBump(key) {
   const u = usageLoad();
   u.feat = u.feat || {};
@@ -795,7 +803,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-export const VERSION = "9.50";
+export const VERSION = "9.51";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
@@ -7985,7 +7993,7 @@ export default function App() {
     setGate("checking"); setGateMsg("");
     lastAccessRef.current = Date.now();
     try {
-      const url = `${ACCESS_ENDPOINT}?email=${encodeURIComponent(em)}&device=${encodeURIComponent(getDeviceId())}${isLogin ? "&login=1" : ""}`;
+      const url = `${ACCESS_ENDPOINT}?email=${encodeURIComponent(em)}&device=${encodeURIComponent(getDeviceId())}${isLogin ? "&login=1" : ""}${instParam()}`;
       // **תקרת זמן וניסיון חוזר אחד, v8.37.** יפית קלנר: "היא נתקעת ולא נפתחת. הפתרון
       // סגירה ופתיחה מחדש". בקשה שלא ענתה השאירה את המסך על "טוען" לנצח. עכשיו אחרי
       // ACCESS_TIMEOUT_MS נשלחת בקשה חדשה פעם אחת, ואם גם היא לא עונה מגיעה ההודעה
@@ -8097,7 +8105,7 @@ export default function App() {
       try {
         // אותה תקרת זמן, בלי ניסיון חוזר. בלעדיה בקשה תקועה השאירה את `busy` דלוק,
         // וכל בדיקה חוזרת אחריה דולגה עד הטעינה הבאה. v8.37.
-        const d = await fetchAccessOnce(`${ACCESS_ENDPOINT}?email=${encodeURIComponent(em)}&device=${encodeURIComponent(getDeviceId())}`);
+        const d = await fetchAccessOnce(`${ACCESS_ENDPOINT}?email=${encodeURIComponent(em)}&device=${encodeURIComponent(getDeviceId())}${instParam()}`);
         // **v7.77: לא על תשובה שניתנה בלי סימוני המשרד** (`degraded`). בתקלה ב-Upstash
         // השער מחליט לפי הגיליון לבד, ואישה שהמשרד האריך לה הייתה יוצאת באמצע. בטעינה
         // הבאה, כשהתקלה עברה, היא נבדקת שוב כרגיל.
