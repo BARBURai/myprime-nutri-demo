@@ -21,7 +21,7 @@ const browser = await chromium.launch({ executablePath: "/opt/pw-browsers/chromi
 let pass = 0, fail = 0;
 const ok = (n, c, extra) => { console.log(`${c ? "עובר " : "נכשל "}| ${n}` + (!c && extra !== undefined ? "  → " + extra : "")); c ? pass++ : fail++; };
 const TECH = /API|Vercel|קרדיט|Anthropic|Redeploy/;
-const NOTE = "נשארו לך 5 פניות לבינה להיום";
+const NOTE = "נשארו לך עוד 5 פניות לבינה להיום";
 const TODAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem" }).format(new Date());
 const sd = new Date(Date.parse(TODAY + "T00:00:00Z") - 9 * 86400000).toISOString().slice(0, 10);
 const OPTIONS = { intro: "הנה כמה רעיונות:", options: [{ name: "חביתה עם סלט", desc: "ביצה וירקות", grams: 250, unit: "g", kcal: 300, p: 15 }], note: "" };
@@ -88,14 +88,14 @@ async function chat(device, ai) {
 for (const d of DEVICES) {
   console.log(`\n--- ${d.name} ---`);
   let t = await recommend(d, "limit");
-  ok("מה כדאי לאכול, במכסה: הודעת המכסה החדשה", t.includes("מתחדשת בחצות") && t.includes("בהודעה אחת, עם כמויות"));
+  ok("מה כדאי לאכול, במכסה: הודעת המכסה החדשה", t.includes("מתחדשות בחצות") && t.includes("בהודעה אחת, עם כמויות"));
   ok("מה כדאי לאכול, במכסה: בלי מילים טכניות", !TECH.test(t));
   t = await recommend(d, { body: OPTIONS });
   ok("מה כדאי לאכול, אחרי ה-25: הרעיון וההתראה", t.includes("חביתה עם סלט") && t.includes(NOTE));
   t = await recommend(d, "down");
   ok("מה כדאי לאכול, רשת שנופלת: המסך אינו נתקע", !t.includes("חושבת על רעיונות") && /לא עבד|לא הצלחתי/.test(t));
   t = await chat(d, "limit");
-  ok("ספרי לי מה אכלת, במכסה: הודעת המכסה החדשה", t.includes("מתחדשת בחצות") && t.includes("לשמור אותה במועדפים"));
+  ok("ספרי לי מה אכלת, במכסה: הודעת המכסה החדשה", t.includes("מתחדשות בחצות") && t.includes("לשמור במועדפים"));
   ok("ספרי לי מה אכלת, במכסה: בלי מילים טכניות", !TECH.test(t));
   t = await chat(d, { body: { reply: "רשמתי לך תפוח", done: false, items: [] } });
   ok("ספרי לי מה אכלת, אחרי ה-25: התשובה וההתראה", t.includes("רשמתי לך תפוח") && t.includes(NOTE));

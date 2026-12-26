@@ -803,7 +803,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-export const VERSION = "9.52";
+export const VERSION = "9.53";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
@@ -3254,7 +3254,7 @@ function stripMd(t) {
 
 // אחרי הפנייה ה-25 ביום, כלומר כשנשארו 5. השרת שולח x-ai-left. באישור רון 26.12.2026. v9.52
 const AI_LEFT_WARN_AT = 5;
-const AI_LEFT_NOTE = "נשארו לך 5 פניות לבינה להיום. חיפוש, ברקוד ומועדפים לא נספרים.";
+const AI_LEFT_NOTE = "נשארו לך עוד 5 פניות לבינה להיום.\nטיפ קטן: כשכותבים את כל הארוחה בהודעה אחת, עם כמויות, מספיקה פנייה אחת. וחיפוש, ברקוד ומועדפים לא נספרים בכלל.";
 const aiLeftOf = (res) => { const v = res && res.headers && res.headers.get("x-ai-left"); return v == null || v === "" ? null : Number(v); };
 
 async function aiNutritionChat(messages) {
@@ -5822,7 +5822,7 @@ function RecommendModal({ remainingKcal, remainingProtein, profile, setProfile, 
                 </div>
               ))}
               {rp.data.note && <div style={{ fontSize: 15, color: C.sub, lineHeight: 1.55, marginTop: 4, marginBottom: 10 }}>{rp.data.note}</div>}
-              {rp.leftNote && <div data-ai-left style={{ fontSize: 14, color: C.sub, lineHeight: 1.55, marginBottom: 10 }}>{AI_LEFT_NOTE}</div>}
+              {rp.leftNote && <div data-ai-left style={{ fontSize: 14, color: C.sub, lineHeight: 1.55, marginBottom: 10, whiteSpace: "pre-line" }}>{AI_LEFT_NOTE}</div>}
             </div>
           ); }); })()}
           {loading && <div style={{ display: "flex", justifyContent: "flex-end" }}><div style={{ fontSize: 16, padding: "9px 12px", borderRadius: 14, background: C.bg, color: C.faint }}>חושבת על רעיונות…</div></div>}

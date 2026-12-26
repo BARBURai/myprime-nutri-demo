@@ -40,10 +40,11 @@ async function call({ had = 0, kind = null } = {}) {
 console.log("\nהודעת המכסה\n");
 const lim = await call({ had: 30 });
 check("ב-30 נחסמת, עם ההודעה החדשה", lim.code === 429 && lim.out.message === DAY_LIMIT_MSG);
-for (const w of ["30 הפניות", "מתחדשת בחצות", "חיפוש מזון לפי שם", "ברקוד", "מועדפים ואחרונים", "בהודעה אחת, עם כמויות", "לשמור אותה במועדפים"])
+for (const w of ["30 הפניות", "מתחדשות בחצות", "חיפוש מזון לפי שם", "ברקוד", "מועדפים ואחרונים", "בהודעה אחת, עם כמויות", "לשמור במועדפים"])
   check(`ההודעה אומרת "${w}"`, DAY_LIMIT_MSG.includes(w));
 check("קול המערכת: בלי אמוג'י", !/\p{Extended_Pictographic}/u.test(DAY_LIMIT_MSG));
 check("בלי מילים טכניות", !/API|Vercel|קרדיט|Anthropic/.test(DAY_LIMIT_MSG));
+check("לא נשאר \"לפעם הבאה\"", !DAY_LIMIT_MSG.includes("לפעם הבאה"));
 check("וההודעה הישנה אינה קיימת יותר", !readFileSync("api/ai.js", "utf8").includes("הגעת למכסת ניתוחי ה-AI להיום"));
 
 console.log("\nכמה פניות נשארו\n");
@@ -56,7 +57,7 @@ check("פנייה נסתרת אינה מדווחת כמה נשארו", aux.code 
 
 console.log("\nהאפליקציה\n");
 const app = readFileSync("src/App.jsx", "utf8");
-check("ההתראה אחרי ה-25 בנוסח שאושר", app.includes('const AI_LEFT_NOTE = "נשארו לך 5 פניות לבינה להיום. חיפוש, ברקוד ומועדפים לא נספרים.";'));
+check("ההתראה אחרי ה-25 בנוסח שאושר", app.includes('const AI_LEFT_NOTE = "נשארו לך עוד 5 פניות לבינה להיום.\\nטיפ קטן: כשכותבים את כל הארוחה בהודעה אחת, עם כמויות, מספיקה פנייה אחת. וחיפוש, ברקוד ומועדפים לא נספרים בכלל.";'));
 check("ההתראה כשנשארו 5", /const AI_LEFT_WARN_AT = 5;/.test(app));
 check("שיחת תיעוד האוכל מוסיפה את ההתראה לתשובה", app.includes('(leftNote ? "\\n\\n" + AI_LEFT_NOTE : "")'));
 const rec = app.slice(app.indexOf("function RecommendModal("), app.indexOf("function RecommendModal(") + 30000);
