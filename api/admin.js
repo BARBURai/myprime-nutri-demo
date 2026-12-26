@@ -52,6 +52,7 @@ import { readPings } from "./_pings.js";
 import { loadTargets, summary as announceSummary, sendAll as announceSend, announceLock, ANNOUNCE_TAG, ANNOUNCE_LOG, isQuietDay as announceQuiet } from "./_announce.js";
 import { cleanEmail } from "./_email.js";
 import { endSync, endTargets, END_SENT_KEY, MC_END_FIELD, APP_TAG, contPushTargets, CONT_END_KEY } from "./_endsync.js";
+import { instTargets, instSync, usageStandalone, INST_KEY, INST_SENT_KEY, INST_FIELD_NAME } from "./_instsync.js";
 import { validEv as contValidEv, recordEv as contRecord, contStats, day70List, addDay70 } from "./_contev.js";
 import { validCrash, recordCrash } from "./_crash.js";
 import { reconTargets, reconRun, reconHtml, noMailList, RECON_FOUND, RECON_DAY, RECON_LAST, RECON_CAP, RECON_NOMAIL } from "./_mcrecon.js";
@@ -154,7 +155,7 @@ const toObj = (raw) => {
 // it on screen there is no way to tell whether what you are looking at is the new code, and
 // Ron reported a change as missing when it was simply not deployed yet. Kept in step with
 // src/App.jsx by qa/version-check.mjs, which fails on any drift.
-const ADMIN_VERSION = "9.50";
+const ADMIN_VERSION = "9.51";
 const GROUP_RE = /^[\u05d0-\u05ea]$/;   // one Hebrew letter: the cohort runs א through ה
 
 // ManyChat. The registration sheet is exported out of it, so it is the real source, and a
@@ -223,6 +224,64 @@ const MC_FREEZE_TAG = "הקפאה";
 // **נמדד אחר כך, שלוש הרצות: שלוש במקביל ברווח של 150 אלפיות, 60 מתוך 60 עברו בכל אחת.**
 let mcPace = 0, mcLast = 0;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// ===== "מצב התקנה", v9.51. נקרא מתוך `?endsync`. =====
+async function runInstSync(body, { RU, RT, cron, owner, writeMc, instrun }) {
+  let on = false;
+  try { on = (await redisPost(RU, RT, ["GET", "mc:instsync:on"])) === "1"; } catch (e) { on = false; }
+  const live = writeMc && (instrun ? owner : (cron && on));
+  const toObj = (a) => { if (!Array.isArray(a)) return a || {}; const o = {}; for (let i = 0; i < a.length; i += 2) o[a[i]] = a[i + 1]; return o; };
+  // רק המיילים שבטווח נקראים, ולא כל `admin:inst`.
+  const pre = instTargets(body.women, body.today, {}, {});
+  const emails = [];
+  for (const w of body.women) {
+    const ph = String((w && w.phone) || "").replace(/[^\d]/g, "");
+    if (!pre[ph]) continue;
+    for (const e of [w.email, w.pendingEmail]) { const x = String(e || "").trim().toLowerCase(); if (x && !emails.includes(x)) emails.push(x); }
+  }
+  const inst = {};
+  if (emails.length) {
+    const vals = await redisPost(RU, RT, ["HMGET", INST_KEY, ...emails]);
+    if (!Array.isArray(vals)) throw new Error("inst_read");
+    emails.forEach((e, i) => { if (vals[i]) inst[e] = vals[i]; });
+    // למי שהייתה לפני v9.51: הכניסה האחרונה מהמותקנת לפי נתוני השימוש. פעם אחת, ב-HSETNX.
+    const miss = emails.filter((e) => !inst[e]);
+    if (miss.length) {
+      const us = await redisPost(RU, RT, ["HMGET", "admin:usage", ...miss]);
+      if (Array.isArray(us)) {
+        for (let i = 0; i < miss.length; i++) {
+          if (!usageStandalone(us[i])) continue;
+          try { await redisPost(RU, RT, ["HSETNX", INST_KEY, miss[i], "usage"]); inst[miss[i]] = "usage"; } catch (e) {}
+        }
+      }
+    }
+  }
+  const targets = instTargets(body.women, body.today, inst, {});
+  const sent = toObj(await redisPost(RU, RT, ["HGETALL", INST_SENT_KEY]));
+  mcPace = 150;
+  let out;
+  try {
+    out = await instSync({
+      targets, sent, live, cap: 100,
+      find: async (phone) => {
+        const f = await mc(`/fb/subscriber/findByCustomField?field_id=${MC_WA_PHONE_FIELD}&field_value=${encodeURIComponent(phone)}`);
+        if (f.off || !f.ok) return { ok: false };
+        const d = f.j && f.j.data;
+        const sub = Array.isArray(d) ? d[0] : d;
+        return { ok: true, id: sub && sub.id ? sub.id : "" };
+      },
+      write: async (id, value) => {
+        const w = await mc("/fb/subscriber/setCustomFieldByName", { subscriber_id: id, field_name: INST_FIELD_NAME, field_value: value });
+        return !!w.ok;
+      },
+    });
+  } finally { mcPace = 0; }
+  const pairs = Object.entries(out.store || {}).flat();
+  if (pairs.length) await redisPost(RU, RT, ["HSET", INST_SENT_KEY, ...pairs]);
+  const { store, ...report } = out;
+  try { await redisPost(RU, RT, ["SET", "mc:instsync:last", JSON.stringify({ at: new Date().toISOString(), live, ...report }), "EX", "604800"]); } catch (e) {}
+  return { live, ...report };
+}
+
 async function mc(path, body) {
   const token = process.env.MANYCHAT_TOKEN;
   if (!token) return { off: true };
@@ -1038,7 +1097,12 @@ export default async function handler(req, res) {
       if (pairs.length) await redisPost(RU, RT, ["HSET", END_SENT_KEY, ...pairs]);
       const { store, ...report } = out;
       try { await redisPost(RU, RT, ["SET", "mc:endsync:last", JSON.stringify({ at: new Date().toISOString(), live, ...report }), "EX", "604800"]); } catch (e) {}
-      return res.status(200).json({ ok: true, live, ...report });
+      // **השדה "מצב התקנה", v9.51.** אותה רשימה, באותה ריצה. ראה `api/_instsync.js`. מתג משלו,
+      // `mc:instsync:on`, ובמנהל `&instrun=1` כותב. **תקלה כאן לעולם אינה נוגעת בתשובה של
+      // "סוף גישה לתוכנית".**
+      let inst = null;
+      try { inst = await runInstSync(body, { RU, RT, cron, owner, writeMc, instrun: req.query.instrun === "1" }); } catch (e) { inst = { error: "inst_failed" }; }
+      return res.status(200).json({ ok: true, live, ...report, inst });
     } catch (e) { return res.status(500).json({ ok: false, error: "endsync_failed" }); }
   }
   // **בדיקה מול מניצ'ט, הרצת ניסיון. v9.45.** ראה `api/_mcrecon.js`. כל שעה מוורסל, עד 100
