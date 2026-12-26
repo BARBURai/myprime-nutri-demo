@@ -20,6 +20,16 @@ import { SUB_HASH, SUB_PHOTO_LIMIT, subOpen, subPhotoKey, parseRec as parseSubRe
 
 export const DEFAULT_MODEL = "claude-sonnet-4-6";
 export const DAILY_LIMIT = Number(process.env.AI_DAILY_LIMIT || 30);
+// הודעת המכסה היומית, באישור רון 26.12.2026. קול המערכת: בלי אמוג'י ובלי חתימה.
+// אומרת מה לא נספר, מתי מתחדש, ואיך לחסוך בפעם הבאה. v9.52
+export const DAY_LIMIT_MSG = "הגעת ל-30 הפניות לבינה להיום, והן מתחדשות בחצות.\n" +
+  "עד אז אפשר להמשיך לתעד כרגיל, וזה לא נספר במכסה:\n" +
+  "• חיפוש מזון לפי שם\n" +
+  "• סריקת ברקוד של מוצר באריזה\n" +
+  "• מועדפים ואחרונים, בהקשה אחת\n\n" +
+  "שני דברים שעוזרים למכסה להספיק לכל היום:\n" +
+  "• אפשר לכתוב את כל הארוחה בהודעה אחת, עם כמויות. למשל: \"2 ביצים, פרוסת לחם מלא וכפית חמאה\". כך מספיקה פנייה אחת.\n" +
+  "• ארוחה שחוזרת אצלך אפשר לשמור במועדפים, ומשם היא נכנסת בהקשה אחת, בלי בינה.";
 const BURST_LIMIT = Number(process.env.AI_BURST_LIMIT || 10);
 export const PHOTO_LIMIT = Number(process.env.AI_PHOTO_LIMIT || 70);
 // **פניות נסתרות אינן נספרות ב-30 היומיות. v8.17.** האפליקציה מריצה שתיים בלי שהאישה
@@ -126,7 +136,7 @@ export default async function handler(req, res) {
       const dayHad = Number(await redis(base, token, "GET", dayKey)) || 0;
       if (dayHad >= dayLimit) {
         if (isAux) return res.status(429).json({ error: "limit", scope: "aux" });
-        return res.status(429).json({ error: "limit", scope: "day", message: "הגעת למכסת ניתוחי ה-AI להיום 💜 אפשר להמשיך לתעד ארוחות דרך חיפוש או ברקוד, ומחר המכסה מתאפסת." });
+        return res.status(429).json({ error: "limit", scope: "day", message: DAY_LIMIT_MSG });
       }
       const minHad = Number(await redis(base, token, "GET", minKey)) || 0;
       if (minHad >= BURST_LIMIT) {
@@ -205,6 +215,8 @@ export default async function handler(req, res) {
           const dayNow = await redis(base, token, "INCR", counters.dayKey);
           if (dayNow === 1) await redis(base, token, "EXPIRE", counters.dayKey, 172800); // ~48h
           if (!isAux && dayNow === DAILY_LIMIT) res.setHeader("x-ai-limit", "soft"); // her last one for today
+          // כמה פניות נשארו לה היום, כדי שהאפליקציה תתריע אחרי ה-25 ולא תפתיע אותה ב-30. v9.52
+          if (!isAux) res.setHeader("x-ai-left", String(Math.max(0, DAILY_LIMIT - dayNow)));
           const minNow = await redis(base, token, "INCR", counters.minKey);
           if (minNow === 1) await redis(base, token, "EXPIRE", counters.minKey, 120);
           if (isPhoto) {
