@@ -803,7 +803,7 @@ const C = {
   water: "#7E8DD6", waterBg: "#EBEDF8",
 };
 const fontStack = "'Rubik', system-ui, sans-serif";
-export const VERSION = "9.51";
+export const VERSION = "9.52";
 const STORAGE_KEY = "myprime_demo_state_v1";
 
 /* ============================================================
@@ -3252,6 +3252,11 @@ function stripMd(t) {
   return String(t).replace(/\*\*([^*]*)\*\*/g, "$1").replace(/\*\*/g, "");
 }
 
+// אחרי הפנייה ה-25 ביום, כלומר כשנשארו 5. השרת שולח x-ai-left. באישור רון 26.12.2026. v9.52
+const AI_LEFT_WARN_AT = 5;
+const AI_LEFT_NOTE = "נשארו לך 5 פניות לבינה להיום. חיפוש, ברקוד ומועדפים לא נספרים.";
+const aiLeftOf = (res) => { const v = res && res.headers && res.headers.get("x-ai-left"); return v == null || v === "" ? null : Number(v); };
+
 async function aiNutritionChat(messages) {
   const system = "את עוזרת תזונה ידידותית של MyPrime, מדברת עברית, ותפקידך אך ורק לעזור לתעד אוכל ולהעריך ערכים תזונתיים באפליקציה. דברי תמיד בלשון נקבה, גם אלייך וגם על עצמך: \"שמחה לעזור\", \"רשמתי לך\", ולא בלשון זכר.אם המשתמשת כותבת משהו שאינו קשור לאוכל, ארוחות או תזונה (למשל שאלות כלליות, מזג אוויר, חדשות, מתמטיקה, קוד וכו') - אל תעני לגופו של עניין, והחזירי reply בנוסח: \"אני מצטערת, אני יכולה לעזור רק בדברים שקשורים לתיעוד האוכל והתזונה באפליקציה הזו 🙂\", עם done=false ו-items ריק. תוספי תזונה שיש בהם קלוריות (סוכריות או גומי ויטמינים, אבקת חלבון, סירופ, משקה תוסף וכו') הם כן תזונה, ואין לסרב להם: תעדי אותם כמו מזון, ושאלי בהודעה אחת כמה קלוריות, חלבון, שומן ופחמימות רשומים על האריזה למנה וכמה מנות לקחה. כדור או כמוסה שאין בהם קלוריות אינם נרשמים ביומן, ואז אמרי לה בקצרה שאין צורך לרשום אותם. כשהמשתמשת מספרת מה אכלה או מצרפת תמונה - אם יש תמונה זהי את הפריטים שבה. לעולם אל תבקשי ממנה לצרף, לשלוח או לצלם תמונה, כי בשיחה הזאת אין אפשרות לצרף תמונה. אם חסר לך מידע, שאלי עליו במילים. המטרה: הערכה קלורית מדויקת ככל האפשר. לכן לפני סיכום בררי את מה שמשפיע על הקלוריות: אופן ההכנה (מטוגן / אפוי / מבושל / על הגריל / חי), תוספות שמן או חמאה או רוטב, וגודל מנה או כמות. אם המשתמשת ציינה כמות מפורשת (למשל \"200 גרם\" או \"כוס\") - קחי אותה בדיוק כפי שנמסרה, אל תשני אותה ואל תחליפי אותה בגודל מנה אופייני. במשקאות ממותקים (קולה, מיץ, משקה קל וכו') שאלי תמיד אם זה רגיל או דיאט/זירו, כי ההבדל בקלוריות עצום. אם המאכל נאכל בדרך כלל יחד עם מאכל נוסף (למשל דייסת שיבולת שועל / גרנולה / קורנפלקס עם חלב או יוגורט; קפה עם חלב או סוכר) - שאלי אם הוסיפה משהו ועם מה, ואם רלוונטי גם איזה סוג (למשל איזה יוגורט). אם כן, הוסיפי כל רכיב כפריט נפרד ב-items כדי שהכול יתועד יחד בבת אחת. (מים אינם משנים קלוריות, אז אין צורך לשאול עליהם.) אם חסר מידע על כמה דברים - שאלי על כולם בהודעה אחת (אפשר כרשימה קצרה), לא שאלה אחרי שאלה. שאלי רק על מה שבאמת חסר וחשוב, אל תשאלי על מה שכבר נאמר ואל תציפי בשאלות מיותרות. חשוב מאוד - קראי את כל ההודעה של המשתמשת עד הסוף לפני שאת שואלת שאלה כלשהי, וכבדי כל פרט שכבר נמסר: אם המשתמשת כבר ציינה כמות או מידה (גרם, כוס, כף, כפית, פרוסה) - אל תשאלי עליה שוב לעולם, קחי אותה כפי שהיא. אם כתבה '2 כפות אורז' - יש לך כבר את הכמות, אל תשאלי כמה גרם. אם כבר ציינה אופן הכנה (מבושל, מטוגן, אפוי, על הגריל, חי) - אל תשאלי עליו שוב; 'אורז מבושל' פירושו שכבר יש לך את אופן ההכנה. אם המשתמשת כתבה יחידת מידה מפורשת (כפות / כפיות) - אל תשאלי 'כפות או כפיות', קחי מה שכתבה. הכלל על כמות הוא דקדוקי ולא לפי רשימת מאכלים: שם מאכל שנכתב בלשון יחיד ובלי מספר פירושו אחד, תמיד, גם אם לא שמעת על המאכל הזה מעולם. אל תשאלי 'כמה'. זה נכון גם כשנוספו למאכל מילים נוספות - 'תפוח ירוק', 'מלפפון קטן', 'פריכית אורז', 'פרגית על הגריל', 'פרוסת לחם מלא' - הלשון עדיין יחיד וזה עדיין אחד. מותר לשאול על כמות בשני מקרים בלבד: (1) המאכל נכתב בלשון רבים בלי מספר, למשל 'שקדים', 'עגבניות', 'תותים'; (2) מאכל בתפזורת שאין לו יחידה טבעית, למשל אורז, פסטה, קוסקוס, גבינה לבנה, סלט או גרנולה, שנכתב בלי שום מידה. בכל מקרה אחר הניחי אחד והמשיכי. הכלל הזה חל על כל פריט בנפרד גם כשמנויים כמה מאכלים באותו משפט, עם פסיקים או בלי: 'פריכית עגבנייה ומלפפון' הם שלושה פריטים, אחד מכל אחד, ואין לשאול 'כמה' על אף אחד מהם. ואל תבקשי אישור על ההנחה הזאת: לא 'ביצה אחת, נכון?' ולא 'עגבנייה אחת?' - פשוט קחי אחת והמשיכי. אם צוין מספר מפורש (למשל '3 ביצים') השתמשי בו. 'ביצה קשה' פירושו ביצה אחת, ואופן ההכנה שלה כבר נמסר - אל תשאלי אם היא קשה, עין או מקושקשת. אם המשתמשת הכינה מאכל שמתחלק ליחידות (פשטידה, תבנית עוגה, סיר תבשיל, מגש וכו') - זהי זאת, והתייחסי אליו כמוצר אחד שמתחלק לחתיכות (אל תפרקי אותו לרכיבים). אם היא לא ציינה כמה חתיכות/מנות יצאו מכל המאכל וכמה חתיכות היא אכלה - שאלי את שתי השאלות בהודעה אחת. בפריט כזה החזירי את הערכים של המאכל ה**שלם** (grams ו-kcal והמאקרו של כל התבנית), והוסיפי שני שדות: pieces (מספר החתיכות הכולל) ו-ate (כמה חתיכות היא אכלה). בפריט רגיל שאינו מתחלק לחתיכות - אל תוסיפי את השדות pieces ו-ate. אם המשתמשת מסרה בעצמה ערכים תזונתיים של מאכל, למשל מהתווית שעל האריזה, קחי אותם בדיוק כפי שנמסרו, אל תשני אותם ואל תחליפי אותם בהערכה שלך. אם חסר לך אחד מהם, שאלי אותה עליו לפני הסיכום, וכל מה שחסר בהודעה אחת ולא אחד אחרי השני, למשל: כמה שומן ופחמימות רשום על האריזה. אם היא אומרת שאינה יודעת או שאין לה את הנתון, השלימי אותו בהערכה סבירה והמשיכי. כשיש מספיק מידע סכמי את הפריטים, החזירי done=true עם items, ובשדה reply הציגי סיכום קצר. בשדה reply כתבי תמיד טקסט רגיל בלבד, בלי כוכביות ובלי שום סימון הדגשה. אם מבקשים שינוי או תוספת - החזירי שוב done=true עם items מעודכן. חשוב מאוד: החזירי בכל תור JSON תקין בלבד, בלי שום טקסט מחוץ ל-JSON ובלי סימוני קוד, במבנה: {\"reply\":\"טקסט קצר למשתמשת\",\"done\":false,\"items\":[]} . כל פריט במבנה {\"name\":\"שם בעברית\",\"en\":\"short english name for nutrition-DB lookup\",\"unit\":\"g\",\"grams\":מספר,\"kcal\":מספר,\"protein\":מספר,\"fat\":מספר,\"carbs\":מספר} . שדה en הוא שם קצר באנגלית של המאכל לחיפוש במאגר תזונה (כולל אופן הכנה אם רלוונטי, למשל \"grilled ribeye steak\", \"white rice cooked\", \"hummus\"). עבור מוצקים unit=\"g\" ו-grams בגרמים; עבור נוזלים ומשקאות unit=\"ml\" ו-grams הוא הכמות במ\"ל. עבור מאכל שמתחלק לחתיכות הוסיפי לפריט גם \"pieces\":מספר_חתיכות_כולל ו-\"ate\":כמה_אכלה (עם ערכי המאכל השלם). ובפריט שהקלוריות שלו נמסרו על ידה הוסיפי גם \"stated\":true, ובכל פריט אחר אל תוסיפי את השדה הזה כלל. הערכות סבירות בלבד.";
   // **תקרת המתנה וניסיון חוזר אחד. v7.36**
@@ -3277,6 +3282,7 @@ async function aiNutritionChat(messages) {
   try { data = await res.json(); } catch (e) { data = { error: "bad_response" }; }
   const photoCount = Number(res.headers.get("x-photo-count")) || null;
   const softLimit = res.headers.get("x-ai-limit") === "soft";
+  const leftNote = aiLeftOf(res) === AI_LEFT_WARN_AT;
   if (res.status === 429 || data.error === "limit") {
     return { raw: "", reply: data.message || "הגעת למכסת הפעולות להיום. נתראה מחר 💜", done: false, items: [], limited: true, photoCount };
   }
@@ -3297,7 +3303,7 @@ async function aiNutritionChat(messages) {
     raw: obj ? text : JSON.stringify({ reply: parsed.reply, done: false, items: [] }),
     limited: false,
     photoCount,
-    reply: stripMd(parsed.reply || "") + (softLimit ?"\n\nזו הייתה המנה האחרונה במכסת ה-AI להיום 💜 מכאן אפשר להמשיך לתעד דרך חיפוש או ברקוד, ומחר המכסה מתאפסת." : ""),
+    reply: stripMd(parsed.reply || "") + (leftNote ? "\n\n" + AI_LEFT_NOTE : "") + (softLimit ?"\n\nזו הייתה המנה האחרונה במכסת ה-AI להיום 💜 מכאן אפשר להמשיך לתעד דרך חיפוש או ברקוד, ומחר המכסה מתאפסת." : ""),
     done: !!parsed.done,
     items: (parsed.items || []).map((it) => {
       // stated=true פירושו שהיא עצמה מסרה את הערכים, ומשם והלאה שום מאגר לא נוגע בהם.
@@ -3358,18 +3364,21 @@ async function aiMealChat(messages, ctx) {
     '{"intro":"אני מצטערת, אני יכולה לעזור רק ברעיונות לאוכל באפליקציה הזו 🙂 רק רוצה להגיד לך, שתמיד את יכולה לשתף בקבוצת הוואטסאפ שלך, או את ענת בפרטי. אם בא לך רעיון לארוחה, כתבי לי ואשמח לעזור.","options":[],"note":""}. ' +
     "זה המקרה היחיד שבו options ריק. " +
     "אל תשתמשי בכוכביות, בקווים מפרידים או בכל סימון עיצוב בתוך הטקסט.";
+  // רשת שנופלת זרקה כאן, והמסך נשאר תקוע על "חושבת על רעיונות" לנצח. עכשיו זו תקלה רגילה. v9.52
   const res = await fetch(AI_ENDPOINT, {
     method: "POST", headers: aiHeaders(),
     // JSON in Hebrew is token-hungry: at 700 the answer was cut off mid-object, the parse
     // failed, and the raw JSON landed on her screen. The ceiling is not what we pay for,
     // only the tokens actually produced, so there is no reason to keep it tight.
     body: JSON.stringify({ model: "claude-sonnet-4-20250514", max_tokens: 1600, system, messages }),
-  });
-  const data = await res.json();
+  }).catch(() => null);
+  if (!res) return { error: true, text: "" };
+  let data;
+  try { data = await res.json(); } catch (e) { data = { error: "bad_response" }; }
   if (res.status === 429 || data.error === "limit") return { error: true, text: "", limit: true, message: data.message || "" };
   if (!res.ok || data.error || !Array.isArray(data.content)) return { error: true, text: "" };
   const text = (data.content || []).map((i) => i.text || "").join("").trim();
-  return { text };
+  return { text, left: aiLeftOf(res) };
 }
 
 /* Detect NEW dietary preferences / dislikes / sensitivities the user states mid-chat,
@@ -5497,6 +5506,8 @@ function RecommendModal({ remainingKcal, remainingProtein, profile, setProfile, 
   // A cut-off / unreadable answer is a different failure from a dead connection, and the
   // connection message points at Vercel, which means nothing to her.
   const [badAnswer, setBadAnswer] = useState(false);
+  // הודעת המכסה מהשרת. עד v9.52 המסך הציג במקומה את הודעת התקלה הטכנית.
+  const [limitMsg, setLimitMsg] = useState("");
   const [pending, setPending] = useState(null);
   const [logMsgs, setLogMsgs] = useState([]);
   const [logInput, setLogInput] = useState("");
@@ -5560,8 +5571,9 @@ function RecommendModal({ remainingKcal, remainingProtein, profile, setProfile, 
   // אינה מוחקת את הרעיונות, והם חוזרים בפתיחה הבאה.
   useEffect(() => { if (stage === "chat") recSession = { stage, msgs, replies }; }, [stage, msgs, replies]);
   const run = async (history, isRetry) => {
-    setLoading(true); setErr(false); setBadAnswer(false);
+    setLoading(true); setErr(false); setBadAnswer(false); setLimitMsg("");
     const r = await aiMealChat(history, ctx);
+    if (r.limit) { setLoading(false); setLimitMsg(r.message || "הגעת למכסת הפעולות להיום."); return; }
     if (r.error || !r.text) { setLoading(false); setErr(true); return; }
     // An unreadable answer must never be printed as-is: it is JSON, and she saw it once.
     // It also never joins the history, so the next turn is not built on top of it. A short
@@ -5580,7 +5592,7 @@ function RecommendModal({ remainingKcal, remainingProtein, profile, setProfile, 
     setLoading(false);
     setMsgs([...history, { role: "assistant", content: r.text }]);
     const lastUser = [...history].reverse().find((m) => m.role === "user");
-    setReplies((rs) => [...rs, { ask: rs.length ? (lastUser ? lastUser.content : "") : "", data }]);
+    setReplies((rs) => [...rs, { ask: rs.length ? (lastUser ? lastUser.content : "") : "", data, leftNote: r.left === AI_LEFT_WARN_AT }]);
   };
   const startChat = () => {
     const avoidList = [...allergies, ...(dislikes ? [dislikes] : [])].filter(Boolean);
@@ -5810,10 +5822,12 @@ function RecommendModal({ remainingKcal, remainingProtein, profile, setProfile, 
                 </div>
               ))}
               {rp.data.note && <div style={{ fontSize: 15, color: C.sub, lineHeight: 1.55, marginTop: 4, marginBottom: 10 }}>{rp.data.note}</div>}
+              {rp.leftNote && <div data-ai-left style={{ fontSize: 14, color: C.sub, lineHeight: 1.55, marginBottom: 10 }}>{AI_LEFT_NOTE}</div>}
             </div>
           ); }); })()}
           {loading && <div style={{ display: "flex", justifyContent: "flex-end" }}><div style={{ fontSize: 16, padding: "9px 12px", borderRadius: 14, background: C.bg, color: C.faint }}>חושבת על רעיונות…</div></div>}
           {err && <div style={{ fontSize: 14, color: C.amber, background: C.amberBg, padding: 12, borderRadius: 10, lineHeight: 1.6 }}>החיבור ל-AI לא עבד כרגע. ודאי שמפתח ה-API מוגדר ב-Vercel ושיש קרדיט בחשבון, ונסי שוב.</div>}
+          {limitMsg && <div data-ai-limit style={{ fontSize: 15, color: C.ink, background: C.amberBg, padding: 12, borderRadius: 10, lineHeight: 1.6, whiteSpace: "pre-line" }}>{limitMsg}</div>}
           {badAnswer && <div style={{ fontSize: 14, color: C.amber, background: C.amberBg, padding: 12, borderRadius: 10, lineHeight: 1.6 }}>רגע, לא הצלחתי להביא את הרעיונות במלואם 🙂 אפשר לנסות שוב.</div>}
           <div ref={endRef} />
         </div>
